@@ -33,6 +33,14 @@ Map `/config` to a persistent share (e.g. `/mnt/user/appdata/netlattice-collecto
 
 Point your Windows agents at the server's IP on port **47800**, then open the web UI on port **8080**.
 
+## Put the agent on your PCs
+
+The Collector only draws the picture — each Windows PC you want to watch needs the **Netlattice agent**, which reports to it. Grab it here:
+
+➡️ **[agent/](agent/)** — download `netlattice-agent-3.0.5.zip`, then run `NetlatticeAgent.exe` on each PC and point it at your Collector's IP (port 47800). There's a background-service option for unattended machines too. Full instructions are in the [agent README](agent/README.md).
+
+The Collector's web UI also has an **“Add a PC”** link in the top bar that brings you straight here.
+
 ## Install the template manually (without the store)
 
 Download [`templates/netlattice-collector.xml`](templates/netlattice-collector.xml) and drop it into

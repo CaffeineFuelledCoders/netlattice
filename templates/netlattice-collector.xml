@@ -13,6 +13,8 @@
     Netlattice Collector for Unraid. Receives reports from Netlattice agents and the Netlattice Windows service (unchanged wire protocol, TCP 47800), maps what every PC is connected to, rates the websites each device visits for work-appropriateness (UT1, Cloudflare Radar, VirusTotal, Cloudflare Intel, family filter), collects a hardware/software inventory (CMDB export), and can forward alerts to a syslog server (RFC 5424) or Pushover. The web UI replaces the Windows collector window: a dashboard, a network map, a service map, device/site/port/connection tables and the full HTML report.
 
     Point your Windows agents at this server's IP on port 47800. Open the web UI on port 8080.
+
+    Each Windows PC you want to watch needs the Netlattice agent, which reports to this Collector. Download it from https://github.com/CaffeineFuelledCoders/netlattice/tree/main/agent (the web UI also has an "Add a PC" link to it).
   </Overview>
   <Category>Network:Management Tools:Security</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>

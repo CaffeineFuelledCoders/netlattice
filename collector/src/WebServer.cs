@@ -655,8 +655,8 @@ namespace Netlattice
         private string Page(string title, string body, bool refresh, string banner = null)
         {
             var nav = _store != null
-                ? new[] { "/|Dashboard", "/devices|Devices", "/sites|Site ratings", "/connections|Connections", "/ports|Open ports", "/service|Service map", "/inventory|Inventory", "/settings|Settings", "/report|Full report" }
-                : new[] { "/|Dashboard", "/devices|Devices", "/sites|Site ratings", "/connections|Connections", "/ports|Open ports", "/service|Service map", "/inventory|Inventory", "/map|Map", "/settings|Settings", "/report|Full report" };
+                ? new[] { "/|Dashboard", "/devices|Devices", "/sites|Site ratings", "/connections|Connections", "/ports|Open ports", "/service|Service map", "/inventory|Inventory", "/settings|Settings", "/report|Full report", "https://github.com/CaffeineFuelledCoders/netlattice/tree/main/agent|Add a PC" }
+                : new[] { "/|Dashboard", "/devices|Devices", "/sites|Site ratings", "/connections|Connections", "/ports|Open ports", "/service|Service map", "/inventory|Inventory", "/map|Map", "/settings|Settings", "/report|Full report", "https://github.com/CaffeineFuelledCoders/netlattice/tree/main/agent|Add a PC" };
             var sb = new StringBuilder();
             sb.Append("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>Netlattice · ").Append(E(title)).Append("</title>");
             sb.Append("<meta name='viewport' content='width=device-width, initial-scale=1'>");
@@ -666,7 +666,7 @@ namespace Netlattice
             sb.Append("<link rel='stylesheet' href='/style.css'></head><body>");
             sb.Append("<header><span class='logo'>Netlattice</span> <span class='sub'>Collector · Docker</span>");
             sb.Append("<span class='up'>uptime ").Append(Uptime()).Append("</span></header><nav>");
-            foreach (var n in nav) { var p = n.Split('|'); sb.Append("<a href='").Append(p[0]).Append(p[0] == "/report" ? "' target='_blank'>" : "'>").Append(E(p[1])).Append("</a>"); }
+            foreach (var n in nav) { var p = n.Split('|'); bool ext = p[0] == "/report" || p[0].StartsWith("http"); sb.Append("<a href='").Append(p[0]).Append(ext ? "' target='_blank' rel='noopener'>" : "'>").Append(E(p[1])).Append("</a>"); }
             sb.Append("</nav><main>");
             if (!string.IsNullOrEmpty(banner)) sb.Append("<div class='banner'>").Append(E(banner)).Append("</div>");
             sb.Append(body).Append("</main>");
