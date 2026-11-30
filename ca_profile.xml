@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>
+Netlattice, by Caffeine Coders — a self-hosted network-connection monitor for your LAN.
+
+The Netlattice Collector receives reports from lightweight Windows agents and maps what every PC is talking to, rates the websites each device visits for work-appropriateness, keeps a hardware/software inventory, and can forward alerts to syslog or Pushover. Everything runs on your own hardware; nothing leaves your network except the optional website-rating lookups you enable.
+
+Support and issues: https://github.com/CaffeineFuelledCoders/netlattice/issues
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/CaffeineFuelledCoders/netlattice/main/icon.png</Icon>
+  <WebPage>https://github.com/CaffeineFuelledCoders/netlattice</WebPage>
+</CommunityApplications>
