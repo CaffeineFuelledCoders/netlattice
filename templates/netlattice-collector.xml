@@ -1,0 +1,144 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Netlattice-Collector</Name>
+  <Repository>ghcr.io/caffeinefuelledcoders/netlattice-collector:latest</Repository>
+  <Registry>https://ghcr.io/caffeinefuelledcoders/netlattice-collector</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/CaffeineFuelledCoders/netlattice/issues</Support>
+  <Project>https://github.com/CaffeineFuelledCoders/netlattice</Project>
+  <Overview>
+    Netlattice Collector for Unraid. Receives reports from Netlattice agents and the Netlattice Windows service (unchanged wire protocol, TCP 47800), maps what every PC is connected to, rates the websites each device visits for work-appropriateness (UT1, Cloudflare Radar, VirusTotal, Cloudflare Intel, family filter), collects a hardware/software inventory (CMDB export), and can forward alerts to a syslog server (RFC 5424) or Pushover. The web UI replaces the Windows collector window: a dashboard, a network map, a service map, device/site/port/connection tables and the full HTML report.
+
+    Point your Windows agents at this server's IP on port 47800. Open the web UI on port 8080.
+  </Overview>
+  <Category>Network:Management Tools:Security</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/CaffeineFuelledCoders/netlattice/main/templates/netlattice-collector.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/CaffeineFuelledCoders/netlattice/main/icon.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Description>
+    Netlattice Collector — the Linux/Docker build of the Netlattice Collector. Agents report over the same protocol as the Windows collector, so existing Windows agents and the Netlattice service work against it with no changes. Published by Caffeine Coders.
+  </Description>
+  <Networking>
+    <Mode>bridge</Mode>
+    <Publish>
+      <Port>
+        <HostPort>47800</HostPort>
+        <ContainerPort>47800</ContainerPort>
+        <Protocol>tcp</Protocol>
+      </Port>
+      <Port>
+        <HostPort>8080</HostPort>
+        <ContainerPort>8080</ContainerPort>
+        <Protocol>tcp</Protocol>
+      </Port>
+    </Publish>
+  </Networking>
+  <Data>
+    <Volume>
+      <HostDir>/mnt/user/appdata/netlattice-collector</HostDir>
+      <ContainerDir>/config</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+  </Data>
+  <Environment>
+    <Variable>
+      <Value>47800</Value>
+      <Name>NETLATTICE_INGEST_PORT</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>8080</Value>
+      <Name>NETLATTICE_WEB_PORT</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>NETLATTICE_KEY</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>CF_TOKEN</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>CF_ACCOUNT_ID</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>VT_KEY</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>0</Value>
+      <Name>SYSLOG_ENABLED</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>SYSLOG_HOST</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>514</Value>
+      <Name>SYSLOG_PORT</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>udp</Value>
+      <Name>SYSLOG_PROTOCOL</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>0</Value>
+      <Name>PUSHOVER_ENABLED</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>PUSHOVER_TOKEN</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>PUSHOVER_USER</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>4</Value>
+      <Name>PUSHOVER_MIN_SEVERITY</Name>
+      <Mode/>
+    </Variable>
+  </Environment>
+  <Config Name="Agent report port (TCP)" Target="47800" Default="47800" Mode="tcp" Description="Port your Netlattice agents report to. Must match the port set during agent/service install." Type="Port" Display="always" Required="true" Mask="false">47800</Config>
+  <Config Name="Web UI port (TCP)" Target="8080" Default="8080" Mode="tcp" Description="Port for the collector web interface." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Config storage" Target="/config" Default="/mnt/user/appdata/netlattice-collector" Mode="rw" Description="Holds the rating cache, your category overrides and saved state." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/netlattice-collector</Config>
+  <Config Name="Agent ingest port (env)" Target="NETLATTICE_INGEST_PORT" Default="47800" Mode="" Description="Port the collector listens on inside the container (keep equal to the mapped agent port)." Type="Variable" Display="advanced" Required="true" Mask="false">47800</Config>
+  <Config Name="Web port (env)" Target="NETLATTICE_WEB_PORT" Default="8080" Mode="" Description="Port the web UI listens on inside the container (keep equal to the mapped web port)." Type="Variable" Display="advanced" Required="true" Mask="false">8080</Config>
+  <Config Name="Shared key (optional)" Target="NETLATTICE_KEY" Default="" Mode="" Description="If set, agents must send the same key or their reports are rejected. Leave blank for an open LAN." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Cloudflare API token" Target="CF_TOKEN" Default="" Mode="" Description="Optional. Cloudflare API token with Radar Read (and Intel Read to enable Cloudflare Intel) for website rating." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Cloudflare account id" Target="CF_ACCOUNT_ID" Default="" Mode="" Description="Optional. Needed only for Cloudflare Intel domain lookups." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="VirusTotal API key" Target="VT_KEY" Default="" Mode="" Description="Optional. VirusTotal API key for website rating." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Syslog enabled" Target="SYSLOG_ENABLED" Default="0" Mode="" Description="1 to forward alerts to a syslog server, 0 to disable." Type="Variable" Display="always" Required="false" Mask="false">0</Config>
+  <Config Name="Syslog host" Target="SYSLOG_HOST" Default="" Mode="" Description="Syslog server IP or hostname." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Syslog port" Target="SYSLOG_PORT" Default="514" Mode="" Description="Syslog server port." Type="Variable" Display="advanced" Required="false" Mask="false">514</Config>
+  <Config Name="Syslog protocol" Target="SYSLOG_PROTOCOL" Default="udp" Mode="" Description="udp or tcp." Type="Variable" Display="advanced" Required="false" Mask="false">udp</Config>
+  <Config Name="Pushover enabled" Target="PUSHOVER_ENABLED" Default="0" Mode="" Description="1 to send alerts to Pushover push notifications, 0 to disable. Also needs Syslog enabled = 1 (the master alerting switch)." Type="Variable" Display="always" Required="false" Mask="false">0</Config>
+  <Config Name="Pushover application token" Target="PUSHOVER_TOKEN" Default="" Mode="" Description="Pushover application API token (pushover.net/apps/build). Setting it here keeps it in the container definition so it survives a container replacement." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Pushover user/group key" Target="PUSHOVER_USER" Default="" Mode="" Description="Your Pushover user or group key (shown on your Pushover dashboard)." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Pushover minimum severity" Target="PUSHOVER_MIN_SEVERITY" Default="4" Mode="" Description="Only push events this urgent or more: 1 Alert, 2 Critical, 3 Error, 4 Warning, 5 Notice, 6 everything. Risky websites and ports of concern are Warning, so 4 catches them." Type="Variable" Display="advanced" Required="false" Mask="false">4</Config>
+  <Config Name="Report sites rated at/above" Target="SYSLOG_SITE_MIN_RATING" Default="6" Mode="" Description="Alert on visited sites rated at or above this (1-10)." Type="Variable" Display="advanced" Required="false" Mask="false">6</Config>
+  <Config Name="Open-port alerts" Target="SYSLOG_PORTS_MODE" Default="2" Mode="" Description="0 off, 1 all open ports, 2 ports of concern only." Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+  <Config Name="Port watches" Target="SYSLOG_PORT_WATCHES" Default="" Mode="" Description="Comma-separated ports that always alert when open, e.g. 23,3389,445." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

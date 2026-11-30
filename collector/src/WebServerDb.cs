@@ -1,0 +1,352 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Text;
+
+namespace Netlattice
+{
+    /// <summary>
+    /// Database-backed web views, used only when SQLite persistence is enabled. At corporate scale the live
+    /// in-memory lists would grow without bound and churn as machines come and go, so these pages read the
+    /// bounded aggregate tables instead and are driven by search (by device, user or website). When no
+    /// database is configured the collector uses the original in-memory pages in WebServer.cs unchanged.
+    /// </summary>
+    internal sealed partial class WebServer
+    {
+        // -------- small shared helpers for the DB pages --------
+
+        private static string Dt(string iso)
+        {
+            DateTime d;
+            return DateTime.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind, out d) ? Ui.TD(d.ToLocalTime()) : "";
+        }
+
+        // Parse a stored ISO (UTC) timestamp; DateTime.MinValue if unparseable.
+        private static DateTime Parse(string iso)
+        {
+            DateTime d;
+            return DateTime.TryParse(iso, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind, out d) ? d.ToUniversalTime() : DateTime.MinValue;
+        }
+
+        // Short "how long ago" for a stored ISO timestamp, e.g. "3d ago", "just now".
+        private static string Ago(string iso)
+        {
+            var d = Parse(iso);
+            if (d == DateTime.MinValue) return "";
+            var span = DateTime.UtcNow - d;
+            if (span.TotalSeconds < 90) return "just now";
+            if (span.TotalMinutes < 90) return (int)span.TotalMinutes + "m ago";
+            if (span.TotalHours < 36) return (int)span.TotalHours + "h ago";
+            return (int)span.TotalDays + "d ago";
+        }
+
+        // A device whose last report is older than this is treated as "not reporting now" (a likely ghost).
+        private const double StaleMinutes = 10;
+        private static bool IsStale(string lastSeenIso)
+        {
+            var d = Parse(lastSeenIso);
+            return d == DateTime.MinValue || (DateTime.UtcNow - d).TotalMinutes > StaleMinutes;
+        }
+
+        private static string RatingCell(string rating)
+        {
+            int r; if (!int.TryParse(rating, out r) || r < 1) return "<td class='muted'>—</td>";
+            string cls = r >= 8 ? "risk" : r >= 5 ? "warn" : "";
+            return "<td" + (cls.Length > 0 ? " class='" + cls + "'" : "") + "><b>" + r + "/10</b></td>";
+        }
+
+        private static string SearchForm(string action, string field, string placeholder, string value, string extraHidden = null)
+        {
+            return "<form method='get' action='" + action + "' class='search'>" +
+                   (extraHidden ?? "") +
+                   "<input type='text' name='" + field + "' value='" + E(value ?? "") + "' placeholder='" + E(placeholder) + "' class='inp'>" +
+                   "<button class='btn' type='submit'>Search</button></form>";
+        }
+
+        // Resolve a device from ?dev=<id> or ?q=<name>. Returns the device id to show, or null and sets
+        // pickerOrMsg to either a chooser (several matches) or a message (none / nothing searched yet).
+        private string ResolveDevice(System.Collections.Specialized.NameValueCollection qs, string baseUrl, out string pickerOrMsg)
+        {
+            pickerOrMsg = null;
+            string dev = qs["dev"];
+            if (!string.IsNullOrEmpty(dev)) return dev;
+            string q = qs["q"];
+            if (string.IsNullOrEmpty(q)) { pickerOrMsg = "<p class='muted'>Search for a device by name, IP or ID.</p>"; return null; }
+            var matches = _store.DeviceSearch(q);   // id,name,last_ip,last_user,last_logon,app,shares_history,last_seen
+            if (matches.Count == 0) { pickerOrMsg = "<p class='muted'>No device matches “" + E(q) + "”.</p>"; return null; }
+            if (matches.Count == 1) return matches[0][0];
+            var sb = new StringBuilder("<p class='muted'>" + matches.Count + " devices match — pick one. A <b>stale</b> entry is an old identity (e.g. a re-installed PC) and can be forgotten:</p><ul class='picker'>");
+            foreach (var m in matches)
+            {
+                bool stale = IsStale(m[7]);
+                sb.Append("<li><a href='").Append(baseUrl).Append("?dev=").Append(Uri.EscapeDataString(m[0])).Append("'>").Append(E(m[1])).Append("</a> <span class='muted'>")
+                  .Append(E(Short(m[0]))).Append(" · last seen ").Append(Ago(m[7])).Append("</span>")
+                  .Append(stale ? " <span class='warn'>stale</span> <a class='mini' href='/forget?dev=" + Uri.EscapeDataString(m[0]) + "'>forget</a>" : "")
+                  .Append("</li>");
+            }
+            sb.Append("</ul>");
+            pickerOrMsg = sb.ToString();
+            return null;
+        }
+
+        private string[] DeviceRow(string id) => _store.DeviceSearch(id).FirstOrDefault(r => r[0] == id);
+
+        private string DeviceName(string id)
+        {
+            var m = DeviceRow(id);
+            return m != null ? m[1] : id;
+        }
+
+        // Heading for a device-detail page: name, short id, a stale marker, and a forget link.
+        private string DeviceHeaderHtml(string dev)
+        {
+            var m = DeviceRow(dev);
+            string name = m != null ? m[1] : dev;
+            string stale = (m != null && IsStale(m[7])) ? " <span class='warn'>· stale (" + Ago(m[7]) + ")</span>" : "";
+            return "<h3>" + E(name) + " <span class='muted' title='" + E(dev) + "'>" + E(Short(dev)) + "</span>" + stale +
+                   " &nbsp;<a class='mini' href='/forget?dev=" + Uri.EscapeDataString(dev) + "'>forget</a></h3>";
+        }
+
+        // ---------------------------------------------------------------- Devices (last 10 + search)
+
+        private string DevicesPageDb(HttpListenerContext ctx)
+        {
+            string q = ctx.Request.QueryString["q"];
+            var sb = new StringBuilder("<h2>Devices</h2>");
+            if (ctx.Request.QueryString["forgot"] == "1")
+                sb.Append("<div class='note ok'>Device forgotten — its ports, connections and inventory were removed.</div>");
+            sb.Append(SearchForm("/devices", "q", "device name, IP, ID or user…", q));
+            var rows = string.IsNullOrEmpty(q) ? _store.DevicesRecent(10) : _store.DeviceSearch(q);
+            sb.Append("<p class='muted'>").Append(string.IsNullOrEmpty(q)
+                ? "Last 10 devices to log on. A device marked <b>stale</b> has stopped reporting — if a PC shows twice (e.g. after a re-install gave it a new ID), the stale one is the old identity and can be forgotten."
+                : rows.Count + " match(es).").Append("</p>");
+            sb.Append("<table><tr><th>Device</th><th>ID</th><th>Status</th><th>Last user</th><th>IP</th><th>Agent</th><th>History</th><th>Last seen</th><th></th></tr>");
+            foreach (var r in rows)
+            {
+                // r: id,name,last_ip,last_user,last_logon,app,shares_history,last_seen
+                bool stale = IsStale(r[7]);
+                sb.Append(stale ? "<tr class='warn-row'>" : "<tr>");
+                sb.Append(Td(r[1], true)).Append("<td class='muted' title='").Append(E(r[0])).Append("'>").Append(E(Short(r[0]))).Append("</td>");
+                sb.Append(stale ? "<td class='warn'>stale</td>" : "<td>active</td>");
+                sb.Append(Td(r[3])).Append(Td(r[2])).Append(Td(r[5])).Append(Td(r[6] == "1" ? "yes" : "no"));
+                sb.Append("<td>").Append(E(Dt(r[7]))).Append(" <span class='muted'>(").Append(Ago(r[7])).Append(")</span></td>");
+                sb.Append("<td><a class='mini' href='/forget?dev=").Append(Uri.EscapeDataString(r[0])).Append("'>forget</a></td></tr>");
+            }
+            if (rows.Count == 0) sb.Append("<tr><td colspan='9' class='muted'>none</td></tr>");
+            sb.Append("</table>");
+            return Page("Devices", sb.ToString(), false);
+        }
+
+        private static string Short(string id) => string.IsNullOrEmpty(id) ? "" : (id.Length > 10 ? id.Substring(0, 10) + "…" : id);
+
+        private string ForgetDevicePage(HttpListenerContext ctx)
+        {
+            string dev = ctx.Request.QueryString["dev"] ?? "";
+            string name = DeviceName(dev);
+            var sb = new StringBuilder("<h2>Forget device</h2>");
+            sb.Append("<p>Remove <b>").Append(E(name)).Append("</b> <span class='muted'>(").Append(E(dev)).Append(")</span> from the database?</p>");
+            sb.Append("<p class='muted'>This permanently deletes its stored <b>ports, connections and inventory</b>. It does not touch website-visit history (that is kept per user, not per device). " +
+                      "If the device is still running an agent it will simply re-appear on its next report — so only forget a device you know is gone, such as the stale half of a duplicate.</p>");
+            sb.Append("<p><a class='btn' href='/forget?confirm=1&dev=").Append(Uri.EscapeDataString(dev)).Append("'>Forget device</a> ");
+            sb.Append("<a class='btn ghost' href='/devices'>Cancel</a></p>");
+            return Page("Forget device", sb.ToString(), false);
+        }
+
+        // ---------------------------------------------------------------- Site ratings (user / website search)
+
+        private string SitesPageDb(HttpListenerContext ctx)
+        {
+            string user = ctx.Request.QueryString["user"];
+            string site = ctx.Request.QueryString["site"];
+            var sb = new StringBuilder("<h2>Site ratings</h2>");
+            sb.Append("<div class='twocol'>");
+            sb.Append("<div><h3>Where has a user been?</h3>").Append(SearchForm("/sites", "user", "user name…", user)).Append("</div>");
+            sb.Append("<div><h3>Who visited a website?</h3>").Append(SearchForm("/sites", "site", "website…", site)).Append("</div>");
+            sb.Append("</div>");
+
+            if (!string.IsNullOrEmpty(user))
+            {
+                var rows = _store.WebByUser(user);
+                sb.Append("<h3>Sites visited by “").Append(E(user)).Append("” · ").Append(rows.Count).Append("</h3>");
+                sb.Append("<table><tr><th>Rating</th><th>Website</th><th>Classification</th><th>Security</th><th>Visits</th><th>Last device</th><th>First seen</th><th>Last seen</th></tr>");
+                foreach (var r in rows) // site,visits,rating,class,security,last_device,first_seen,last_seen
+                {
+                    sb.Append(RowClass(r[2], r[4])).Append(RatingCell(r[2])).Append(Td(r[0], true)).Append(Td(r[3])).Append(Td(r[4]))
+                      .Append(Td(r[1])).Append(Td(r[5])).Append(Td(Dt(r[6]))).Append(Td(Dt(r[7]))).Append("</tr>");
+                }
+                if (rows.Count == 0) sb.Append("<tr><td colspan='8' class='muted'>none</td></tr>");
+                sb.Append("</table>");
+            }
+            if (!string.IsNullOrEmpty(site))
+            {
+                var rows = _store.WebBySite(site);
+                sb.Append("<h3>Users who visited “").Append(E(site)).Append("” · ").Append(rows.Count).Append("</h3>");
+                sb.Append("<table><tr><th>Rating</th><th>User</th><th>Classification</th><th>Security</th><th>Visits</th><th>Last device</th><th>First seen</th><th>Last seen</th></tr>");
+                foreach (var r in rows) // user,visits,rating,class,security,last_device,first_seen,last_seen
+                {
+                    sb.Append(RowClass(r[2], r[4])).Append(RatingCell(r[2])).Append(Td(r[0], true)).Append(Td(r[3])).Append(Td(r[4]))
+                      .Append(Td(r[1])).Append(Td(r[5])).Append(Td(Dt(r[6]))).Append(Td(Dt(r[7]))).Append("</tr>");
+                }
+                if (rows.Count == 0) sb.Append("<tr><td colspan='8' class='muted'>none</td></tr>");
+                sb.Append("</table>");
+            }
+
+            // No search entered: show what's actually stored, so the data is visible and searchable terms obvious.
+            if (string.IsNullOrEmpty(user) && string.IsNullOrEmpty(site))
+            {
+                long total = _store.WebCount();
+                if (total == 0)
+                {
+                    sb.Append("<p class='muted'>No website visits have been recorded yet. Website history comes from the agents: each must have " +
+                              "<b>browser-history sharing enabled</b> (the service reads all users' browsers as LocalSystem; the desktop agent reads the signed-in user's). " +
+                              "If alerts on risky sites are working but nothing shows here, give it a minute for the next database flush.</p>");
+                }
+                else
+                {
+                    var rows = _store.TopSites(100);
+                    sb.Append("<h3>Most notable sites · showing ").Append(rows.Count).Append(" of ").Append(total).Append("</h3>");
+                    sb.Append("<p class='muted'>Worst-rated first. Search above by user or website to narrow down.</p>");
+                    sb.Append("<table><tr><th>Rating</th><th>User</th><th>Website</th><th>Classification</th><th>Security</th><th>Visits</th><th>Last device</th><th>Last seen</th></tr>");
+                    foreach (var r in rows) // user,site,visits,rating,class,security,last_device,first_seen,last_seen
+                    {
+                        sb.Append(RowClass(r[3], r[5])).Append(RatingCell(r[3])).Append(Td(r[0], true)).Append(Td(r[1], true)).Append(Td(r[4])).Append(Td(r[5]))
+                          .Append(Td(r[2])).Append(Td(r[6])).Append(Td(Dt(r[8]))).Append("</tr>");
+                    }
+                    sb.Append("</table>");
+                }
+            }
+            return Page("Site ratings", sb.ToString(), false);
+        }
+
+        private static string RowClass(string rating, string security)
+        {
+            int r; int.TryParse(rating, out r);
+            bool sec = !string.IsNullOrEmpty(security);
+            string cls = sec || r >= 8 ? "risk-row" : r >= 5 ? "warn-row" : "";
+            return "<tr class='" + cls + "'>";
+        }
+
+        // ---------------------------------------------------------------- Open ports (device search)
+
+        private string PortsPageDb(HttpListenerContext ctx)
+        {
+            var sb = new StringBuilder("<h2>Open ports</h2>");
+            sb.Append(SearchForm("/ports", "q", "device name, IP or ID…", ctx.Request.QueryString["q"]));
+            string picker; string dev = ResolveDevice(ctx.Request.QueryString, "/ports", out picker);
+            if (dev == null) { sb.Append(picker); return Page("Open ports", sb.ToString(), false); }
+
+            var rows = _store.PortsByDevice(dev);
+            var open = rows.Where(r => r[6] == "1").ToList();
+            var closed = rows.Where(r => r[6] != "1").ToList();
+            sb.Append(DeviceHeaderHtml(dev));
+            sb.Append("<p class='muted'>").Append(open.Count).Append(" open now · ").Append(closed.Count).Append(" seen earlier (now closed).</p>");
+
+            sb.Append("<h4>Currently open</h4>");
+            PortsTable(sb, open);
+            if (closed.Count > 0)
+            {
+                sb.Append("<details class='acked'><summary>Previously seen · ").Append(closed.Count).Append("</summary>");
+                PortsTable(sb, closed);
+                sb.Append("</details>");
+            }
+            return Page("Open ports", sb.ToString(), false);
+        }
+
+        private static void PortsTable(StringBuilder sb, List<string[]> rows)
+        {
+            sb.Append("<table><tr><th>Port</th><th>Protocol</th><th>Service</th><th>Process</th><th>Times opened</th><th>First seen</th><th>Last seen</th></tr>");
+            foreach (var r in rows) // port,proto,service,process,risky,opens,currently_open,first_seen,last_seen
+            {
+                sb.Append(r[4] == "1" ? "<tr class='risk-row'>" : "<tr>");
+                sb.Append(Td(r[0])).Append(Td(r[1])).Append(Td(r[2])).Append(Td(r[3])).Append(Td(r[5])).Append(Td(Dt(r[7]))).Append(Td(Dt(r[8]))).Append("</tr>");
+            }
+            if (rows.Count == 0) sb.Append("<tr><td colspan='7' class='muted'>none</td></tr>");
+            sb.Append("</table>");
+        }
+
+        // ---------------------------------------------------------------- Connections (device search, active/seen)
+
+        private string ConnectionsPageDb(HttpListenerContext ctx)
+        {
+            var sb = new StringBuilder("<h2>Connections</h2>");
+            sb.Append(SearchForm("/connections", "q", "device name, IP or ID…", ctx.Request.QueryString["q"]));
+            string picker; string dev = ResolveDevice(ctx.Request.QueryString, "/connections", out picker);
+            if (dev == null) { sb.Append(picker); return Page("Connections", sb.ToString(), false); }
+
+            var rows = _store.ConnsByDevice(dev);
+            var active = rows.Where(r => r[7] == "1").ToList();
+            var seen = rows.Where(r => r[7] != "1").ToList();
+            sb.Append(DeviceHeaderHtml(dev));
+            sb.Append("<p class='muted'>").Append(active.Count).Append(" active now · ").Append(seen.Count).Append(" seen earlier.</p>");
+
+            sb.Append("<h4>Active now</h4>");
+            ConnsTable(sb, active);
+            sb.Append("<h4 style='margin-top:18px'>Seen (not active now) · ").Append(seen.Count).Append("</h4>");
+            ConnsTable(sb, seen);
+            return Page("Connections", sb.ToString(), false);
+        }
+
+        private static void ConnsTable(StringBuilder sb, List<string[]> rows)
+        {
+            sb.Append("<table><tr><th>Remote host/site</th><th>Port</th><th>Service</th><th>Process</th><th>User</th><th>Times connected</th><th>First seen</th><th>Last seen</th></tr>");
+            foreach (var r in rows) // site,host,remote_port,service,process,puser,sessions,active,first_seen,last_seen
+            {
+                string host = string.IsNullOrEmpty(r[1]) || r[1] == r[0] ? r[0] : r[0] + " (" + r[1] + ")";
+                sb.Append("<tr>").Append(Td(host, true)).Append(Td(r[2])).Append(Td(r[3])).Append(Td(r[4])).Append(Td(r[5])).Append(Td(r[6])).Append(Td(Dt(r[8]))).Append(Td(Dt(r[9]))).Append("</tr>");
+            }
+            if (rows.Count == 0) sb.Append("<tr><td colspan='8' class='muted'>none</td></tr>");
+            sb.Append("</table>");
+        }
+
+        // ---------------------------------------------------------------- Inventory (CSV + device search)
+
+        private string InventoryPageDb(HttpListenerContext ctx)
+        {
+            var sb = new StringBuilder("<h2>Inventory (CMDB)</h2><p><a class='btn' href='/cmdb'>Download CMDB CSV files (zip)</a></p>");
+            sb.Append(SearchForm("/inventory", "q", "device name, serial or ID…", ctx.Request.QueryString["q"]));
+            string picker; string dev = ResolveDevice(ctx.Request.QueryString, "/inventory", out picker);
+            if (dev == null) { sb.Append(picker); return Page("Inventory", sb.ToString(), false); }
+
+            var r = _store.InventoryByDevice(dev);
+            if (r == null) { sb.Append("<p class='muted'>No inventory stored for ").Append(E(DeviceName(dev))).Append(".</p>"); return Page("Inventory", sb.ToString(), false); }
+            // columns: 0 device,1 name,2 manufacturer,3 model,4 serial,5 chassis,6 cpu,7 cores,8 ram_mb,9 disks,10 gpu,
+            // 11 os_caption,12 os_build,13 os_release,14 os_arch,15 hotfix_count,16 last_patch,17 bios,18 antivirus,
+            // 19 secure_boot,20 tpm,21 mac,22 ip,23 logged_on,24 collected_at,25 collected_by,26 software_json
+            sb.Append(DeviceHeaderHtml(dev)).Append("<table class='kv'>");
+            Kv(sb, "Manufacturer / model", (r[2] + " " + r[3]).Trim());
+            Kv(sb, "Serial", r[4]); Kv(sb, "Chassis", r[5]);
+            Kv(sb, "CPU", r[6] + (ToInt(r[7]) > 0 ? " (" + r[7] + " cores)" : ""));
+            Kv(sb, "RAM", ToInt(r[8]) > 0 ? ((ToInt(r[8]) + 512) / 1024) + " GB" : "");
+            Kv(sb, "Disks", r[9]); Kv(sb, "GPU", r[10]);
+            Kv(sb, "OS", (r[11] + " " + r[13]).Trim() + (!string.IsNullOrEmpty(r[14]) ? " · " + r[14] : ""));
+            Kv(sb, "Build / patch level", r[12]); Kv(sb, "Latest hotfix", Dt(r[16]) + (ToInt(r[15]) > 0 ? " (" + r[15] + " installed)" : ""));
+            Kv(sb, "BIOS", r[17]); Kv(sb, "Antivirus", r[18]); Kv(sb, "Secure Boot", r[19]); Kv(sb, "TPM", r[20]);
+            Kv(sb, "MAC", r[21]); Kv(sb, "IP", r[22]); Kv(sb, "Logged on", r[23]);
+            Kv(sb, "Collected", Dt(r[24]) + (!string.IsNullOrEmpty(r[25]) ? " by " + r[25] : ""));
+            sb.Append("</table>");
+
+            // installed software
+            try
+            {
+                var sw = Json.Deserialize<List<WireSoftware>>(r[26]) ?? new List<WireSoftware>();
+                sb.Append("<details class='acked'><summary>Installed software · ").Append(sw.Count).Append("</summary><table><tr><th>Name</th><th>Version</th><th>Publisher</th><th>Installed</th></tr>");
+                foreach (var s in sw.OrderBy(x => x.N, StringComparer.OrdinalIgnoreCase))
+                    sb.Append("<tr>").Append(Td(s.N)).Append(Td(s.V)).Append(Td(s.P)).Append(Td(s.D)).Append("</tr>");
+                sb.Append("</table></details>");
+            }
+            catch { }
+            return Page("Inventory", sb.ToString(), false);
+        }
+
+        private static void Kv(StringBuilder sb, string k, string v)
+        {
+            if (string.IsNullOrWhiteSpace(v)) return;
+            sb.Append("<tr><td class='lbl'>").Append(E(k)).Append("</td><td>").Append(E(v)).Append("</td></tr>");
+        }
+
+        private static int ToInt(string s) { int v; return int.TryParse(s, out v) ? v : 0; }
+    }
+}
