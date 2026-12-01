@@ -94,7 +94,7 @@ tr.risk td{background:#ffe9e9} tr.amber td{background:#fff6dc} tr.band td{backgr
             {
                 var peers = links.Where(l => l.Client == d || l.Server == d).Select(l => l.Client == d ? l.Server.Name : l.Client.Name).Distinct().OrderBy(x => x);
                 sb.Append(d.Online ? "<tr>" : "<tr class=\"off\">");
-                sb.Append("<td><b>").Append(H(d.Name)).Append("</b>").Append(d.IsSelf ? " <span class=\"meta\">(collector)</span>" : "").Append("</td>");
+                sb.Append("<td><b>").Append(H(d.Name)).Append("</b>").Append(d.IsSelf ? " <span class=\"meta\">(this server)</span>" : "").Append("</td>");
                 sb.Append("<td><span class=\"pill").Append(d.Online ? "" : " off").Append("\">").Append(d.Online ? "Online" : "Offline").Append("</span></td>");
                 sb.Append("<td>").Append(H(d.LoggedOnText)).Append("</td>");
                 sb.Append("<td class=\"mono\">").Append(H(string.Join(", ", d.Ips.OrderBy(x => x.Contains(":") ? 1 : 0).ThenBy(x => x)))).Append("</td>");

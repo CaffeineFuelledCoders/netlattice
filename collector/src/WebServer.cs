@@ -25,14 +25,15 @@ namespace Netlattice
         private readonly StoreHolder _holder;      // shared, swappable DB handle (open/close live)
         private Store _store => _holder != null ? _holder.Store : null;   // null unless DB persistence is enabled
         private readonly HostProbe _probe;         // null unless LAN host probing is enabled
+        private readonly LocalProbe _self;         // built-in agent for the host the collector runs on
         private readonly Acks _acks;
         private readonly DateTime _started = DateTime.Now;
         private Thread _thread;
         private volatile bool _stop;
 
-        public WebServer(Fleet fleet, SiteRater rater, Resolver resolver, Config cfg, SyslogReporter syslog, StoreHolder holder = null, HostProbe probe = null)
+        public WebServer(Fleet fleet, SiteRater rater, Resolver resolver, Config cfg, SyslogReporter syslog, StoreHolder holder = null, HostProbe probe = null, LocalProbe self = null)
         {
-            _fleet = fleet; _rater = rater; _resolver = resolver; _cfg = cfg; _syslog = syslog; _holder = holder; _probe = probe;
+            _fleet = fleet; _rater = rater; _resolver = resolver; _cfg = cfg; _syslog = syslog; _holder = holder; _probe = probe; _self = self;
             _acks = new Acks(cfg.DataDir);
             _listener.Prefixes.Add("http://*:" + cfg.WebPort + "/");
         }
@@ -433,6 +434,7 @@ namespace Netlattice
             sb.Append("<p class='muted'>For the green “LAN host” nodes on the map — machines that talk to your devices but don't run Netlattice — the collector can do a light probe (reverse-DNS plus a gentle connect-scan of common ports) to guess what each one is. The result shows in the node's hover tooltip on the Dashboard map. This scans only hosts already seen on your own network.</p>");
             sb.Append("<table class='form'>");
             Chk(sb, "ProbeHosts", "Probe LAN hosts for map tooltips", _cfg.ProbeHosts, "Reverse DNS + a short TCP connect-scan of common ports, one host at a time, re-checked every 15 minutes. Turn off to do no active scanning.");
+            Chk(sb, "MonitorSelf", "Monitor this server", _cfg.MonitorSelf, "Show the machine this collector runs on as a device — its connections, open ports and the processes behind them. Needs the host's /proc mounted read-only: add a Path mapping <b>/proc → /host/proc</b> (Read Only) to the container." + (_self != null ? " <b>Status:</b> " + E(_self.Status) : ""));
             sb.Append("</table><p><button class='btn' type='submit'>Save settings</button></p></div>");
 
             sb.Append("</form>");
@@ -524,6 +526,8 @@ namespace Netlattice
 
             _cfg.ProbeHosts = f.ContainsKey("ProbeHosts");
             if (_probe != null) _probe.Enabled = _cfg.ProbeHosts;
+            _cfg.MonitorSelf = f.ContainsKey("MonitorSelf");
+            if (_self != null) _self.Enabled = _cfg.MonitorSelf;
 
             ApplyConfig();
             _cfg.Save();

@@ -51,6 +51,12 @@ namespace Netlattice
         // connect-scan of common ports), shown in the map's hover tooltip. On by default; your own LAN.
         public bool ProbeHosts = true;
 
+        // Report the Docker host itself as a device by reading its /proc (mounted read-only). Off by
+        // default: it needs the mount and is a deliberate "let the container see the host" choice.
+        public bool MonitorSelf = false;
+        public string HostProc = "/host/proc";     // where the host's /proc is mounted read-only
+        public int SelfIntervalSeconds = 10;        // how often to snapshot the host
+
         public static Config Load()
         {
             var c = new Config();
@@ -89,6 +95,9 @@ namespace Netlattice
             c.RetainPortsDays = EnvInt("RETAIN_PORTS_DAYS", 90);
             c.RetainDevicesDays = EnvInt("RETAIN_DEVICES_DAYS", 180);
             c.ProbeHosts = EnvInt("PROBE_LAN_HOSTS", 1) != 0;
+            c.MonitorSelf = EnvInt("MONITOR_SELF", 0) != 0;
+            c.HostProc = Env("NETLATTICE_HOST_PROC", "/host/proc");
+            c.SelfIntervalSeconds = EnvInt("MONITOR_SELF_INTERVAL", 10);
 
             // Anything saved from the web Settings page overrides the environment defaults,
             // so changes made in the browser persist across restarts.
@@ -132,6 +141,7 @@ namespace Netlattice
             RetainPortsDays = s.GetInt("RetainPortsDays", RetainPortsDays);
             RetainDevicesDays = s.GetInt("RetainDevicesDays", RetainDevicesDays);
             ProbeHosts = s.GetInt("ProbeHosts", ProbeHosts ? 1 : 0) != 0;
+            MonitorSelf = s.GetInt("MonitorSelf", MonitorSelf ? 1 : 0) != 0;
         }
 
         /// <summary>Persist the web-editable settings to the /config volume.</summary>
@@ -165,6 +175,7 @@ namespace Netlattice
             s.Set("RetainPortsDays", RetainPortsDays.ToString(CultureInfo.InvariantCulture));
             s.Set("RetainDevicesDays", RetainDevicesDays.ToString(CultureInfo.InvariantCulture));
             s.Set("ProbeHosts", ProbeHosts ? "1" : "0");
+            s.Set("MonitorSelf", MonitorSelf ? "1" : "0");
             Saved = true;
             s.Save();
         }

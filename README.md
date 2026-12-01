@@ -33,6 +33,10 @@ Map `/config` to a persistent share (e.g. `/mnt/user/appdata/netlattice-collecto
 
 Point your Windows agents at the server's IP on port **47800**, then open the web UI on port **8080**.
 
+## Monitor the Unraid server itself
+
+Optionally, the Collector can report on the machine it runs on — its connections, open ports and the processes behind them — so your Unraid box appears as a device alongside your PCs. Turn on **Monitor this server** in the web UI (Settings) and keep the read-only **`/proc → /host/proc`** mapping that ships in the template. It's read-only: the container can read what the host is doing but cannot change anything.
+
 ## Put the agent on your PCs
 
 The Collector only draws the picture — each Windows PC you want to watch needs the **Netlattice agent**, which reports to it. Grab it here:

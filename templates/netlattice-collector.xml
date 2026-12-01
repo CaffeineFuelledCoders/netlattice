@@ -15,6 +15,8 @@
     Point your Windows agents at this server's IP on port 47800. Open the web UI on port 8080.
 
     Each Windows PC you want to watch needs the Netlattice agent, which reports to this Collector. Download it from https://github.com/CaffeineFuelledCoders/netlattice/tree/main/agent (the web UI also has an "Add a PC" link to it).
+
+    The Collector can also monitor the Unraid server it runs on: turn on "Monitor this server" and keep the read-only Host /proc mapping below, and the server shows up as a device with its connections, open ports and processes.
   </Overview>
   <Category>Network:Management Tools:Security</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
@@ -50,8 +52,18 @@
       <ContainerDir>/config</ContainerDir>
       <Mode>rw</Mode>
     </Volume>
+    <Volume>
+      <HostDir>/proc</HostDir>
+      <ContainerDir>/host/proc</ContainerDir>
+      <Mode>ro</Mode>
+    </Volume>
   </Data>
   <Environment>
+    <Variable>
+      <Value>0</Value>
+      <Name>MONITOR_SELF</Name>
+      <Mode/>
+    </Variable>
     <Variable>
       <Value>47800</Value>
       <Name>NETLATTICE_INGEST_PORT</Name>
@@ -126,6 +138,8 @@
   <Config Name="Agent report port (TCP)" Target="47800" Default="47800" Mode="tcp" Description="Port your Netlattice agents report to. Must match the port set during agent/service install." Type="Port" Display="always" Required="true" Mask="false">47800</Config>
   <Config Name="Web UI port (TCP)" Target="8080" Default="8080" Mode="tcp" Description="Port for the collector web interface." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
   <Config Name="Config storage" Target="/config" Default="/mnt/user/appdata/netlattice-collector" Mode="rw" Description="Holds the rating cache, your category overrides and saved state." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/netlattice-collector</Config>
+  <Config Name="Monitor this server" Target="MONITOR_SELF" Default="0" Mode="" Description="Set to 1 to show this Unraid server itself as a device — its connections, open ports and the processes behind them. Needs the 'Host /proc (read-only)' mapping below. You can also toggle this live in the web UI under Settings." Type="Variable" Display="always" Required="false" Mask="false">0</Config>
+  <Config Name="Host /proc (read-only)" Target="/host/proc" Default="/proc" Mode="ro" Description="Read-only view of the server's /proc, which lets 'Monitor this server' see the host (not just the container). Leave as /proc. Read-only: the container cannot change anything on the host. Remove this mapping if you don't want the host monitored." Type="Path" Display="always" Required="false" Mask="false">/proc</Config>
   <Config Name="Agent ingest port (env)" Target="NETLATTICE_INGEST_PORT" Default="47800" Mode="" Description="Port the collector listens on inside the container (keep equal to the mapped agent port)." Type="Variable" Display="advanced" Required="true" Mask="false">47800</Config>
   <Config Name="Web port (env)" Target="NETLATTICE_WEB_PORT" Default="8080" Mode="" Description="Port the web UI listens on inside the container (keep equal to the mapped web port)." Type="Variable" Display="advanced" Required="true" Mask="false">8080</Config>
   <Config Name="Shared key (optional)" Target="NETLATTICE_KEY" Default="" Mode="" Description="If set, agents must send the same key or their reports are rejected. Leave blank for an open LAN." Type="Variable" Display="always" Required="false" Mask="true"/>

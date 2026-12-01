@@ -71,12 +71,20 @@ namespace Netlattice
                 ? "LAN host probing ENABLED (reverse DNS + gentle port scan for map tooltips; turn off in Settings or PROBE_LAN_HOSTS=0)"
                 : "LAN host probing disabled (enable in Settings or PROBE_LAN_HOSTS=1)");
 
+            // Built-in agent for the host the collector runs on (reads the host's /proc, read-only).
+            var self = new LocalProbe(cfg.HostProc, cfg.SelfIntervalSeconds, cfg.MonitorSelf);
+            Log(cfg.MonitorSelf
+                ? "monitor-self ENABLED (" + (self.HostProcPresent
+                    ? "reading host /proc at " + cfg.HostProc
+                    : "host /proc NOT mounted at " + cfg.HostProc + " — add a read-only Path mapping /proc, see the template") + ")"
+                : "monitor-self disabled (enable in Settings or MONITOR_SELF=1, and mount the host /proc read-only)");
+
             var server = new CollectorServer { Key = cfg.Key, AutoInventory = true };
             try { server.Start(cfg.IngestPort); }
             catch (Exception ex) { Log("FATAL: cannot listen on ingest port " + cfg.IngestPort + ": " + ex.Message); return 1; }
             Log("listening for agents on tcp/" + cfg.IngestPort + (cfg.Key.Length > 0 ? " (shared key required)" : ""));
 
-            var web = new WebServer(fleet, rater, resolver, cfg, syslog, holder, probe);
+            var web = new WebServer(fleet, rater, resolver, cfg, syslog, holder, probe, self);
             try { web.Start(); }
             catch (Exception ex) { Log("FATAL: cannot serve web UI on port " + cfg.WebPort + ": " + ex.Message); return 1; }
             Log("web UI on http://0.0.0.0:" + cfg.WebPort + "/");
@@ -86,7 +94,7 @@ namespace Netlattice
             AppDomain.CurrentDomain.ProcessExit += (s, e) => _quit.Set();
             System.Runtime.Loader.AssemblyLoadContext.Default.Unloading += _ => _quit.Set();
 
-            var loop = new Thread(() => Loop(fleet, resolver, rater, syslog, server, cfg, holder, probe)) { IsBackground = true, Name = "Netlattice main" };
+            var loop = new Thread(() => Loop(fleet, resolver, rater, syslog, server, cfg, holder, probe, self)) { IsBackground = true, Name = "Netlattice main" };
             loop.Start();
 
             _quit.Wait();
@@ -107,7 +115,7 @@ namespace Netlattice
             c => !string.IsNullOrEmpty(c.PtrName) ? c.PtrName : (c.HasRemote ? resolver.ReverseName(c.RemoteIp) : "");
         private static string Ret(int days) => days <= 0 ? "keep forever" : days.ToString();
 
-        private static void Loop(Fleet fleet, Resolver resolver, SiteRater rater, SyslogReporter syslog, CollectorServer server, Config cfg, StoreHolder holder, HostProbe probe)
+        private static void Loop(Fleet fleet, Resolver resolver, SiteRater rater, SyslogReporter syslog, CollectorServer server, Config cfg, StoreHolder holder, HostProbe probe, LocalProbe self)
         {
             Func<Conn, string> dns = FleetDns(resolver);
             Func<Conn, string> ptr = FleetPtr(resolver);
@@ -116,6 +124,8 @@ namespace Netlattice
             var lastSyslog = DateTime.MinValue;
             var lastFlush = DateTime.MinValue;
             var lastPrune = DateTime.MinValue;
+            var lastSelf = DateTime.MinValue;
+            bool selfLogged = false;
             while (!_quit.IsSet)
             {
                 try
@@ -126,6 +136,23 @@ namespace Netlattice
                     while (guard++ < 2000 && server.Incoming.TryDequeue(out item))
                     {
                         try { fleet.Apply(item.Item1, item.Item2, false); applied++; } catch { }
+                    }
+
+                    // 1b. Snapshot the host itself (built-in agent), on its own cadence.
+                    if (self != null && self.Enabled && (DateTime.Now - lastSelf).TotalSeconds >= self.IntervalSeconds)
+                    {
+                        lastSelf = DateTime.Now;
+                        try
+                        {
+                            var rep = self.Build();
+                            if (rep != null)
+                            {
+                                var hd = fleet.Apply(rep, self.MainIp, false);
+                                hd.IsSelf = true;
+                                if (!selfLogged) { Log("monitor-self: " + self.Status); selfLogged = true; }
+                            }
+                        }
+                        catch (Exception ex) { Log("monitor-self error: " + ex.Message); }
                     }
 
                     // 2. Age out devices we haven't heard from, and drop any offline for over 2 minutes.
