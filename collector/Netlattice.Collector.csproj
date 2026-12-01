@@ -7,7 +7,7 @@
     <AssemblyName>NetlatticeCollector</AssemblyName>
     <RootNamespace>Netlattice</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>3.1.1</Version>
+    <Version>3.1.2</Version>
     <Product>Netlattice Collector (Docker)</Product>
     <Company>Caffeine Coders</Company>
   </PropertyGroup>

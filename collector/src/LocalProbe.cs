@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Runtime.InteropServices;
 
 namespace Netlattice
 {
@@ -26,6 +27,7 @@ namespace Netlattice
         private readonly int _interval;
         private readonly string _deviceId;    // stable across restarts (persisted in /config)
         private readonly string _nameOverride;
+        private DateTime _lastInv;             // inventory is static-ish: refresh every ~15 min, not every tick
 
         public LocalProbe(string hostProc, int intervalSeconds, bool enabled, string nameOverride = "")
         {
@@ -109,8 +111,231 @@ namespace Netlattice
                 Ips = hostIps,
                 Conns = conns,
             };
+            // Inventory: collect on the first report, then refresh occasionally (it rarely changes).
+            if (_lastInv == default(DateTime) || (DateTime.UtcNow - _lastInv).TotalMinutes >= 15)
+            {
+                try { rep.Inventory = BuildInventory(rep.Host); _lastInv = DateTime.UtcNow; } catch { }
+            }
+
             Status = "monitoring " + (MainIp.Length > 0 ? MainIp : rep.Host) + " — " + conns.Count + " connection(s)/open port(s)";
             return rep;
+        }
+
+        // ---------------------------------------------------------------- host inventory (the agent's fields, from Linux sources)
+
+        private WireInventory BuildInventory(string host)
+        {
+            var inv = new WireInventory
+            {
+                Name = host,
+                CollectedAt = DateTime.UtcNow.ToString("o"),
+                CollectedBy = "Netlattice Collector " + Brand.Version + " (this server)",
+            };
+
+            // --- identity / DMI (BIOS tables), read from the host's /sys via /proc/1/root ---
+            inv.Manufacturer = ReadHost("/sys/class/dmi/id/sys_vendor");
+            inv.Model = ReadHost("/sys/class/dmi/id/product_name");
+            inv.Serial = ReadHost("/sys/class/dmi/id/product_serial");
+            inv.AssetTag = ReadHost("/sys/class/dmi/id/chassis_asset_tag");
+            inv.Chassis = ChassisName(ReadHost("/sys/class/dmi/id/chassis_type"));
+            inv.BiosVersion = ReadHost("/sys/class/dmi/id/bios_version");
+            inv.BiosDate = ReadHost("/sys/class/dmi/id/bios_date");
+
+            // --- CPU / memory ---
+            CpuInfo(inv);
+            var mem = Grep(ReadProc("/meminfo"), "MemTotal:");
+            long kb; if (long.TryParse(DigitsOf(mem), out kb)) inv.RamMB = (int)(kb / 1024);
+
+            // --- OS ---
+            string unraid = QuotedValue(ReadHost("/etc/unraid-version"), "version");
+            if (unraid.Length > 0) { inv.OsRelease = unraid; inv.OsCaption = "Unraid " + unraid; }
+            else inv.OsCaption = KeyValue(ReadHost("/etc/os-release"), "PRETTY_NAME");
+            inv.OsVersion = ReadProc("/sys/kernel/osrelease");
+            inv.OsArch = RuntimeInformation.OSArchitecture == Architecture.X64 || RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "64-bit" : "32-bit";
+            inv.TimeZone = TimeZoneName();
+            double up; if (double.TryParse((ReadProc("/uptime").Split(' ').FirstOrDefault() ?? ""), NumberStyles.Float, CultureInfo.InvariantCulture, out up))
+                inv.LastBoot = DateTime.Now.AddSeconds(-up).ToString("yyyy-MM-dd HH:mm:ss");
+
+            // --- firmware security ---
+            inv.SecureBoot = SecureBoot();
+            inv.TpmVersion = TpmVersion();
+            inv.Gpu = Gpus();
+
+            // --- storage (raw capacity of the physical disks) ---
+            Storage(inv);
+
+            // --- network cards ---
+            inv.Nics = Nics();
+
+            return inv;
+        }
+
+        private void CpuInfo(WireInventory inv)
+        {
+            string txt = ReadProc("/cpuinfo");
+            if (txt.Length == 0) return;
+            int threads = 0;
+            var cores = new HashSet<string>();
+            string model = "", phys = "0", core = "";
+            foreach (var raw in txt.Split('\n'))
+            {
+                int c = raw.IndexOf(':');
+                if (c < 0) continue;
+                string k = raw.Substring(0, c).Trim(), v = raw.Substring(c + 1).Trim();
+                switch (k)
+                {
+                    case "processor": threads++; break;
+                    case "model name": if (model.Length == 0) model = v; break;
+                    case "physical id": phys = v; break;
+                    case "core id": core = v; cores.Add(phys + "|" + v); break;
+                }
+            }
+            inv.Cpu = model;
+            inv.Threads = threads;
+            inv.Cores = cores.Count > 0 ? cores.Count : threads;
+        }
+
+        private void Storage(WireInventory inv)
+        {
+            long totalBytes = 0;
+            var parts = new List<string>();
+            string blk = HostRoot("/sys/block");
+            string[] devs;
+            try { devs = Directory.GetDirectories(blk); } catch { return; }
+            foreach (var d in devs.OrderBy(x => x))
+            {
+                string name = Path.GetFileName(d);
+                if (name.StartsWith("loop") || name.StartsWith("ram") || name.StartsWith("dm-") || name.StartsWith("sr") || name.StartsWith("md")) continue;
+                long sectors;
+                if (!long.TryParse(SafeRead(d + "/size"), out sectors) || sectors <= 0) continue;
+                long bytes = sectors * 512L;
+                totalBytes += bytes;
+                string model = SafeRead(d + "/device/model");
+                if (parts.Count < 16) parts.Add(name + " " + Gb(bytes) + "GB" + (model.Length > 0 ? " " + model : ""));
+            }
+            inv.DiskTotalGB = totalBytes / (1000L * 1000L * 1000L);
+            inv.Disks = string.Join(", ", parts);
+        }
+
+        private List<WireNic> Nics()
+        {
+            var list = new List<WireNic>();
+            string net = HostRoot("/sys/class/net");
+            string[] ifs;
+            try { ifs = Directory.GetDirectories(net); } catch { return list; }
+            foreach (var i in ifs.OrderBy(x => x))
+            {
+                string name = Path.GetFileName(i);
+                if (name == "lo") continue;
+                string mac = SafeRead(i + "/address");
+                if (mac.Length == 0 || mac == "00:00:00:00:00:00") continue;
+                string speed = SafeRead(i + "/speed");
+                string desc = name + (speed.Length > 0 && speed != "-1" ? " (" + speed + " Mbps)" : "");
+                list.Add(new WireNic { Mac = mac, Desc = desc, Ips = "" });
+            }
+            return list;
+        }
+
+        private string Gpus()
+        {
+            var seen = new List<string>();
+            try
+            {
+                foreach (var card in Directory.GetDirectories(HostRoot("/sys/class/drm")).Where(d => Path.GetFileName(d).StartsWith("card") && !Path.GetFileName(d).Contains('-')))
+                {
+                    string v = SafeRead(card + "/device/vendor");
+                    string name = v switch { "0x10de" => "NVIDIA", "0x1002" => "AMD", "0x8086" => "Intel", _ => "" };
+                    if (name.Length > 0 && !seen.Contains(name)) seen.Add(name);
+                }
+            }
+            catch { }
+            return string.Join(", ", seen);
+        }
+
+        private string SecureBoot()
+        {
+            try
+            {
+                if (!Directory.Exists(HostRoot("/sys/firmware/efi"))) return "";   // legacy BIOS
+                var f = Directory.GetFiles(HostRoot("/sys/firmware/efi/efivars"), "SecureBoot-*").FirstOrDefault();
+                if (f == null) return "UEFI";
+                var b = File.ReadAllBytes(f);
+                return b.Length >= 5 ? (b[4] == 1 ? "On" : "Off") : "UEFI";
+            }
+            catch { return ""; }
+        }
+
+        private string TpmVersion()
+        {
+            try
+            {
+                string tpm = HostRoot("/sys/class/tpm/tpm0");
+                if (!Directory.Exists(tpm)) return "";
+                string major = SafeRead(tpm + "/tpm_version_major");
+                if (major == "2") return "2.0";
+                if (major == "1") return "1.2";
+                return "present";
+            }
+            catch { return ""; }
+        }
+
+        private string TimeZoneName()
+        {
+            string tz = ReadHost("/etc/timezone");
+            if (tz.Length > 0) return tz;
+            try
+            {
+                string link = new FileInfo(HostRoot("/etc/localtime")).LinkTarget;
+                int z = link != null ? link.IndexOf("zoneinfo/") : -1;
+                if (z >= 0) return link.Substring(z + "zoneinfo/".Length);
+            }
+            catch { }
+            return "";
+        }
+
+        // ---- small read helpers ----
+        private string HostRoot(string path) => _proc + "/1/root" + path;
+        private string ReadHost(string path) { try { return FirstLine(File.ReadAllText(HostRoot(path))).Trim(); } catch { return ""; } }
+        private string ReadProc(string rel) { try { return File.ReadAllText(_proc + rel).Trim(); } catch { return ""; } }
+        private static string SafeRead(string full) { try { return File.ReadAllText(full).Trim(); } catch { return ""; } }
+        private static long Gb(long bytes) => bytes / (1000L * 1000L * 1000L);
+        private static string DigitsOf(string s) => new string((s ?? "").Where(char.IsDigit).ToArray());
+        private static string Grep(string text, string key)
+        {
+            foreach (var l in (text ?? "").Split('\n')) if (l.StartsWith(key)) return l;
+            return "";
+        }
+        private static string KeyValue(string text, string key)
+        {
+            foreach (var l in (text ?? "").Split('\n'))
+                if (l.StartsWith(key + "=")) return l.Substring(key.Length + 1).Trim().Trim('"');
+            return "";
+        }
+        private static string QuotedValue(string text, string key)
+        {
+            // e.g. /etc/unraid-version:  version="6.12.10"
+            foreach (var l in (text ?? "").Split('\n'))
+                if (l.StartsWith(key + "=")) return l.Substring(key.Length + 1).Trim().Trim('"');
+            return "";
+        }
+        private static string ChassisName(string code)
+        {
+            switch (code)
+            {
+                case "3": return "Desktop";
+                case "4": return "Low Profile Desktop";
+                case "6": return "Mini Tower";
+                case "7": return "Tower";
+                case "8": return "Portable";
+                case "9": return "Laptop";
+                case "10": return "Notebook";
+                case "13": return "All in One";
+                case "17": return "Main Server Chassis";
+                case "23": return "Rack Mount Server";
+                case "28": return "Blade";
+                case "": return "";
+                default: return "Type " + code;
+            }
         }
 
         // ---------------------------------------------------------------- /proc/net/tcp parsing

@@ -16,7 +16,7 @@
 
     Each Windows PC you want to watch needs the Netlattice agent, which reports to this Collector. Download it from https://github.com/CaffeineFuelledCoders/netlattice/tree/main/agent (the web UI also has an "Add a PC" link to it).
 
-    The Collector can also monitor the Unraid server it runs on: turn on "Monitor this server" and keep the read-only Host /proc mapping below, and the server shows up as a device with its connections, open ports and processes.
+    The Collector can also monitor the Unraid server it runs on: turn on "Monitor this server" and keep the read-only Host /proc mapping below, and the server shows up as a device with its connections, open ports, processes and a hardware/OS inventory (CPU, RAM, disks, BIOS, network cards and more).
   </Overview>
   <Category>Network:Management Tools:Security</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
