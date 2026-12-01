@@ -24,14 +24,16 @@ namespace Netlattice
         public string MainIp = "";
 
         private readonly string _proc;        // host /proc mount point, e.g. /host/proc
+        private readonly string _sys;         // host /sys mount point, e.g. /host/sys (hardware inventory)
         private readonly int _interval;
         private readonly string _deviceId;    // stable across restarts (persisted in /config)
         private readonly string _nameOverride;
         private DateTime _lastInv;             // inventory is static-ish: refresh every ~15 min, not every tick
 
-        public LocalProbe(string hostProc, int intervalSeconds, bool enabled, string nameOverride = "")
+        public LocalProbe(string hostProc, int intervalSeconds, bool enabled, string nameOverride = "", string hostSys = "/host/sys")
         {
             _proc = (string.IsNullOrWhiteSpace(hostProc) ? "/host/proc" : hostProc).TrimEnd('/');
+            _sys = (string.IsNullOrWhiteSpace(hostSys) ? "/host/sys" : hostSys).TrimEnd('/');
             _interval = Math.Max(5, intervalSeconds);
             Enabled = enabled;
             _nameOverride = nameOverride ?? "";
@@ -132,14 +134,14 @@ namespace Netlattice
                 CollectedBy = "Netlattice Collector " + Brand.Version + " (this server)",
             };
 
-            // --- identity / DMI (BIOS tables), read from the host's /sys via /proc/1/root ---
-            inv.Manufacturer = ReadHost("/sys/class/dmi/id/sys_vendor");
-            inv.Model = ReadHost("/sys/class/dmi/id/product_name");
-            inv.Serial = ReadHost("/sys/class/dmi/id/product_serial");
-            inv.AssetTag = ReadHost("/sys/class/dmi/id/chassis_asset_tag");
-            inv.Chassis = ChassisName(ReadHost("/sys/class/dmi/id/chassis_type"));
-            inv.BiosVersion = ReadHost("/sys/class/dmi/id/bios_version");
-            inv.BiosDate = ReadHost("/sys/class/dmi/id/bios_date");
+            // --- identity / DMI (BIOS tables), read from the host's /sys ---
+            inv.Manufacturer = SysRead("/class/dmi/id/sys_vendor");
+            inv.Model = SysRead("/class/dmi/id/product_name");
+            inv.Serial = SysRead("/class/dmi/id/product_serial");
+            inv.AssetTag = SysRead("/class/dmi/id/chassis_asset_tag");
+            inv.Chassis = ChassisName(SysRead("/class/dmi/id/chassis_type"));
+            inv.BiosVersion = SysRead("/class/dmi/id/bios_version");
+            inv.BiosDate = SysRead("/class/dmi/id/bios_date");
 
             // --- CPU / memory ---
             CpuInfo(inv);
@@ -147,10 +149,11 @@ namespace Netlattice
             long kb; if (long.TryParse(DigitsOf(mem), out kb)) inv.RamMB = (int)(kb / 1024);
 
             // --- OS ---
+            inv.OsVersion = ReadProc("/sys/kernel/osrelease");
             string unraid = QuotedValue(ReadHost("/etc/unraid-version"), "version");
             if (unraid.Length > 0) { inv.OsRelease = unraid; inv.OsCaption = "Unraid " + unraid; }
             else inv.OsCaption = KeyValue(ReadHost("/etc/os-release"), "PRETTY_NAME");
-            inv.OsVersion = ReadProc("/sys/kernel/osrelease");
+            if (inv.OsCaption.Length == 0) inv.OsCaption = ("Linux " + inv.OsVersion).Trim();   // /etc not reachable: fall back to the kernel
             inv.OsArch = RuntimeInformation.OSArchitecture == Architecture.X64 || RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "64-bit" : "32-bit";
             inv.TimeZone = TimeZoneName();
             double up; if (double.TryParse((ReadProc("/uptime").Split(' ').FirstOrDefault() ?? ""), NumberStyles.Float, CultureInfo.InvariantCulture, out up))
@@ -199,7 +202,7 @@ namespace Netlattice
         {
             long totalBytes = 0;
             var parts = new List<string>();
-            string blk = HostRoot("/sys/block");
+            string blk = SysDir("/block");
             string[] devs;
             try { devs = Directory.GetDirectories(blk); } catch { return; }
             foreach (var d in devs.OrderBy(x => x))
@@ -209,6 +212,7 @@ namespace Netlattice
                 long sectors;
                 if (!long.TryParse(SafeRead(d + "/size"), out sectors) || sectors <= 0) continue;
                 long bytes = sectors * 512L;
+                if (bytes < 1_000_000_000L) continue;   // skip sub-1GB virtual/partition devices
                 totalBytes += bytes;
                 string model = SafeRead(d + "/device/model");
                 if (parts.Count < 16) parts.Add(name + " " + Gb(bytes) + "GB" + (model.Length > 0 ? " " + model : ""));
@@ -220,7 +224,7 @@ namespace Netlattice
         private List<WireNic> Nics()
         {
             var list = new List<WireNic>();
-            string net = HostRoot("/sys/class/net");
+            string net = SysDir("/class/net");
             string[] ifs;
             try { ifs = Directory.GetDirectories(net); } catch { return list; }
             foreach (var i in ifs.OrderBy(x => x))
@@ -241,7 +245,7 @@ namespace Netlattice
             var seen = new List<string>();
             try
             {
-                foreach (var card in Directory.GetDirectories(HostRoot("/sys/class/drm")).Where(d => Path.GetFileName(d).StartsWith("card") && !Path.GetFileName(d).Contains('-')))
+                foreach (var card in Directory.GetDirectories(SysDir("/class/drm")).Where(d => Path.GetFileName(d).StartsWith("card") && !Path.GetFileName(d).Contains('-')))
                 {
                     string v = SafeRead(card + "/device/vendor");
                     string name = v switch { "0x10de" => "NVIDIA", "0x1002" => "AMD", "0x8086" => "Intel", _ => "" };
@@ -256,8 +260,8 @@ namespace Netlattice
         {
             try
             {
-                if (!Directory.Exists(HostRoot("/sys/firmware/efi"))) return "";   // legacy BIOS
-                var f = Directory.GetFiles(HostRoot("/sys/firmware/efi/efivars"), "SecureBoot-*").FirstOrDefault();
+                if (!Directory.Exists(SysDir("/firmware/efi"))) return "";   // legacy BIOS
+                var f = Directory.GetFiles(SysDir("/firmware/efi/efivars"), "SecureBoot-*").FirstOrDefault();
                 if (f == null) return "UEFI";
                 var b = File.ReadAllBytes(f);
                 return b.Length >= 5 ? (b[4] == 1 ? "On" : "Off") : "UEFI";
@@ -269,7 +273,7 @@ namespace Netlattice
         {
             try
             {
-                string tpm = HostRoot("/sys/class/tpm/tpm0");
+                string tpm = SysDir("/class/tpm/tpm0");
                 if (!Directory.Exists(tpm)) return "";
                 string major = SafeRead(tpm + "/tpm_version_major");
                 if (major == "2") return "2.0";
@@ -294,6 +298,9 @@ namespace Netlattice
         }
 
         // ---- small read helpers ----
+        // /sys is read from its own read-only mount when present, else via the host init's root as a fallback.
+        private string SysDir(string sub) { string a = _sys + sub; return Directory.Exists(a) ? a : _proc + "/1/root/sys" + sub; }
+        private string SysRead(string sub) { string v = SafeRead(_sys + sub); return v.Length > 0 ? v : SafeRead(_proc + "/1/root/sys" + sub); }
         private string HostRoot(string path) => _proc + "/1/root" + path;
         private string ReadHost(string path) { try { return FirstLine(File.ReadAllText(HostRoot(path))).Trim(); } catch { return ""; } }
         private string ReadProc(string rel) { try { return File.ReadAllText(_proc + rel).Trim(); } catch { return ""; } }

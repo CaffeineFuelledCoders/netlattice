@@ -55,6 +55,7 @@ namespace Netlattice
         // default: it needs the mount and is a deliberate "let the container see the host" choice.
         public bool MonitorSelf = false;
         public string HostProc = "/host/proc";     // where the host's /proc is mounted read-only
+        public string HostSys = "/host/sys";        // where the host's /sys is mounted read-only (hardware inventory)
         public int SelfIntervalSeconds = 10;        // how often to snapshot the host
         public string SelfName = "";                // optional override for the host's displayed name
 
@@ -98,6 +99,7 @@ namespace Netlattice
             c.ProbeHosts = EnvInt("PROBE_LAN_HOSTS", 1) != 0;
             c.MonitorSelf = EnvInt("MONITOR_SELF", 0) != 0;
             c.HostProc = Env("NETLATTICE_HOST_PROC", "/host/proc");
+            c.HostSys = Env("NETLATTICE_HOST_SYS", "/host/sys");
             c.SelfIntervalSeconds = EnvInt("MONITOR_SELF_INTERVAL", 10);
             c.SelfName = Env("NETLATTICE_SELF_NAME", "");
 

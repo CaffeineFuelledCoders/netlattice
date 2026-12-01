@@ -72,7 +72,7 @@ namespace Netlattice
                 : "LAN host probing disabled (enable in Settings or PROBE_LAN_HOSTS=1)");
 
             // Built-in agent for the host the collector runs on (reads the host's /proc, read-only).
-            var self = new LocalProbe(cfg.HostProc, cfg.SelfIntervalSeconds, cfg.MonitorSelf, cfg.SelfName);
+            var self = new LocalProbe(cfg.HostProc, cfg.SelfIntervalSeconds, cfg.MonitorSelf, cfg.SelfName, cfg.HostSys);
             Log(cfg.MonitorSelf
                 ? "monitor-self ENABLED (" + (self.HostProcPresent
                     ? "reading host /proc at " + cfg.HostProc
