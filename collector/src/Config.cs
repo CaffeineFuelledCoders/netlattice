@@ -56,6 +56,7 @@ namespace Netlattice
         public bool MonitorSelf = false;
         public string HostProc = "/host/proc";     // where the host's /proc is mounted read-only
         public int SelfIntervalSeconds = 10;        // how often to snapshot the host
+        public string SelfName = "";                // optional override for the host's displayed name
 
         public static Config Load()
         {
@@ -98,6 +99,7 @@ namespace Netlattice
             c.MonitorSelf = EnvInt("MONITOR_SELF", 0) != 0;
             c.HostProc = Env("NETLATTICE_HOST_PROC", "/host/proc");
             c.SelfIntervalSeconds = EnvInt("MONITOR_SELF_INTERVAL", 10);
+            c.SelfName = Env("NETLATTICE_SELF_NAME", "");
 
             // Anything saved from the web Settings page overrides the environment defaults,
             // so changes made in the browser persist across restarts.

@@ -65,6 +65,11 @@
       <Mode/>
     </Variable>
     <Variable>
+      <Value/>
+      <Name>NETLATTICE_SELF_NAME</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
       <Value>47800</Value>
       <Name>NETLATTICE_INGEST_PORT</Name>
       <Mode/>
@@ -140,6 +145,7 @@
   <Config Name="Config storage" Target="/config" Default="/mnt/user/appdata/netlattice-collector" Mode="rw" Description="Holds the rating cache, your category overrides and saved state." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/netlattice-collector</Config>
   <Config Name="Monitor this server" Target="MONITOR_SELF" Default="0" Mode="" Description="Set to 1 to show this Unraid server itself as a device — its connections, open ports and the processes behind them. Needs the 'Host /proc (read-only)' mapping below. You can also toggle this live in the web UI under Settings." Type="Variable" Display="always" Required="false" Mask="false">0</Config>
   <Config Name="Host /proc (read-only)" Target="/host/proc" Default="/proc" Mode="ro" Description="Read-only view of the server's /proc, which lets 'Monitor this server' see the host (not just the container). Leave as /proc. Read-only: the container cannot change anything on the host. Remove this mapping if you don't want the host monitored." Type="Path" Display="always" Required="false" Mask="false">/proc</Config>
+  <Config Name="This server's name (optional)" Target="NETLATTICE_SELF_NAME" Default="" Mode="" Description="Leave blank to use the server's own hostname automatically. Set it only if the server shows up under the wrong name (e.g. a container id) — type what you want it called, e.g. Deathstar." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Agent ingest port (env)" Target="NETLATTICE_INGEST_PORT" Default="47800" Mode="" Description="Port the collector listens on inside the container (keep equal to the mapped agent port)." Type="Variable" Display="advanced" Required="true" Mask="false">47800</Config>
   <Config Name="Web port (env)" Target="NETLATTICE_WEB_PORT" Default="8080" Mode="" Description="Port the web UI listens on inside the container (keep equal to the mapped web port)." Type="Variable" Display="advanced" Required="true" Mask="false">8080</Config>
   <Config Name="Shared key (optional)" Target="NETLATTICE_KEY" Default="" Mode="" Description="If set, agents must send the same key or their reports are rejected. Leave blank for an open LAN." Type="Variable" Display="always" Required="false" Mask="true"/>

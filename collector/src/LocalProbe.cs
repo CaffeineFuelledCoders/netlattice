@@ -25,12 +25,14 @@ namespace Netlattice
         private readonly string _proc;        // host /proc mount point, e.g. /host/proc
         private readonly int _interval;
         private readonly string _deviceId;    // stable across restarts (persisted in /config)
+        private readonly string _nameOverride;
 
-        public LocalProbe(string hostProc, int intervalSeconds, bool enabled)
+        public LocalProbe(string hostProc, int intervalSeconds, bool enabled, string nameOverride = "")
         {
             _proc = (string.IsNullOrWhiteSpace(hostProc) ? "/host/proc" : hostProc).TrimEnd('/');
             _interval = Math.Max(5, intervalSeconds);
             Enabled = enabled;
+            _nameOverride = nameOverride ?? "";
             _deviceId = new Settings("self.ini").DeviceId();
         }
 
@@ -264,8 +266,19 @@ namespace Netlattice
 
         private string HostName()
         {
+            if (!string.IsNullOrWhiteSpace(_nameOverride)) return _nameOverride.Trim();
+            // The host's real name lives in the host init's UTS namespace. Reading
+            // /proc/sys/kernel/hostname returns OUR container's name (the container id), so instead
+            // read the host init's own /etc/hostname via /proc/1/root (its filesystem root).
+            try { var h = File.ReadAllText(_proc + "/1/root/etc/hostname").Trim(); if (h.Length > 0) return FirstLine(h); } catch { }
             try { var h = File.ReadAllText(_proc + "/sys/kernel/hostname").Trim(); if (h.Length > 0) return h; } catch { }
             return "netlattice-host";
+        }
+
+        private static string FirstLine(string s)
+        {
+            int nl = s.IndexOfAny(new[] { '\r', '\n' });
+            return nl >= 0 ? s.Substring(0, nl).Trim() : s.Trim();
         }
 
         private string OsName()
