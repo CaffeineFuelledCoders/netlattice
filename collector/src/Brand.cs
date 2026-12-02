@@ -4,7 +4,7 @@ namespace Netlattice
     {
         public static string Version
         {
-            get { var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version; return v == null ? "3.1.4" : v.ToString(3); }
+            get { var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version; return v == null ? "3.1.5" : v.ToString(3); }
         }
     }
 }

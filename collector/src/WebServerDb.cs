@@ -337,10 +337,26 @@ namespace Netlattice
             }
             InvBox(sb, "Storage", disks.ToArray());
 
-            var nics = new List<string[]>();
-            if (!string.IsNullOrWhiteSpace(r[21])) nics.Add(new[] { "MAC", r[21] });
-            if (!string.IsNullOrWhiteSpace(r[22])) nics.Add(new[] { "IP", r[22] });
-            InvBox(sb, "Network", nics.ToArray());
+            // Network — one box per adapter (port), each with its MAC and its own IPv4/IPv6 addresses.
+            // The live device keeps the structured NIC list; the DB columns are a positional fallback.
+            List<WireNic> nics = null;
+            Device ddev;
+            if (_fleet.Devices.TryGetValue(dev, out ddev) && ddev.Inventory != null) nics = ddev.Inventory.Nics;
+            if (nics != null && nics.Count > 0)
+            {
+                foreach (var n in nics)
+                {
+                    if (string.IsNullOrWhiteSpace(n.Mac) && string.IsNullOrWhiteSpace(n.Ips)) continue;
+                    NetBox(sb, string.IsNullOrWhiteSpace(n.Desc) ? "Network adapter" : n.Desc, n.Mac, n.Ips);
+                }
+            }
+            else
+            {
+                var macs = SplitSemi(r[21]); var grp = SplitSemi(r[22]);
+                if (macs.Count <= 1 && grp.Count <= 1) NetBox(sb, "Network", r[21], r[22]);
+                else for (int k = 0; k < Math.Max(macs.Count, grp.Count); k++)
+                        NetBox(sb, "Network adapter " + (k + 1), k < macs.Count ? macs[k] : "", k < grp.Count ? grp[k] : "");
+            }
 
             InvBox(sb, "Maintenance",
                 new[] { "Latest hotfix", (Dt(r[16]) + (ToInt(r[15]) > 0 ? " (" + r[15] + " installed)" : "")).Trim() },
@@ -372,6 +388,25 @@ namespace Netlattice
                 sb.Append("<div class='row'><span class='k'>").Append(E(x[0])).Append("</span><span class='v'>").Append(E(x[1])).Append("</span></div>");
             sb.Append("</div>");
         }
+
+        // One network-adapter box: MAC first, then IPv4 addresses, then IPv6 addresses, each on its own row.
+        private static void NetBox(StringBuilder sb, string title, string mac, string ips)
+        {
+            var rows = new List<string[]>();
+            if (!string.IsNullOrWhiteSpace(mac)) rows.Add(new[] { "MAC", mac.Trim() });
+            var list = SplitIps(ips);
+            foreach (var ip in list.Where(x => !x.Contains(':'))) rows.Add(new[] { "IPv4", ip });
+            foreach (var ip in list.Where(x => x.Contains(':'))) rows.Add(new[] { "IPv6", ip });
+            if (rows.Count == 0) return;
+            sb.Append("<div class='invbox'><div class='bnr'>").Append(E(title)).Append("</div>");
+            foreach (var x in rows)
+                sb.Append("<div class='row'><span class='k'>").Append(E(x[0])).Append("</span><span class='v mono'>").Append(E(x[1])).Append("</span></div>");
+            sb.Append("</div>");
+        }
+        private static List<string> SplitIps(string s) =>
+            (s ?? "").Split(new[] { ',', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        private static List<string> SplitSemi(string s) =>
+            (s ?? "").Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
 
         private static void Kv(StringBuilder sb, string k, string v)
         {

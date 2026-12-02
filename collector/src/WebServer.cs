@@ -721,6 +721,7 @@ nav a{color:#cdd8ea;text-decoration:none;padding:10px 14px;font-size:14px}nav a:
 .invbox .row:first-of-type{border-top:none}
 .invbox .row .k{color:#5b6472}
 .invbox .row .v{color:#1a2230;text-align:right;font-weight:500}
+.invbox .row .v.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px;font-weight:600}
 main{max-width:1300px;margin:0 auto;padding:18px 20px 60px}
 h2{font-size:20px;margin:26px 0 8px}h3{font-size:15px;margin:18px 0 6px;color:#2b3a55}
 .cards{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
