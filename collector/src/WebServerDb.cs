@@ -315,18 +315,38 @@ namespace Netlattice
             // columns: 0 device,1 name,2 manufacturer,3 model,4 serial,5 chassis,6 cpu,7 cores,8 ram_mb,9 disks,10 gpu,
             // 11 os_caption,12 os_build,13 os_release,14 os_arch,15 hotfix_count,16 last_patch,17 bios,18 antivirus,
             // 19 secure_boot,20 tpm,21 mac,22 ip,23 logged_on,24 collected_at,25 collected_by,26 software_json
-            sb.Append(DeviceHeaderHtml(dev)).Append("<table class='kv'>");
-            Kv(sb, "Manufacturer / model", (r[2] + " " + r[3]).Trim());
-            Kv(sb, "Serial", r[4]); Kv(sb, "Chassis", r[5]);
-            Kv(sb, "CPU", r[6] + (ToInt(r[7]) > 0 ? " (" + r[7] + " cores)" : ""));
-            Kv(sb, "RAM", ToInt(r[8]) > 0 ? ((ToInt(r[8]) + 512) / 1024) + " GB" : "");
-            Kv(sb, "Disks", r[9]); Kv(sb, "GPU", r[10]);
-            Kv(sb, "OS", (r[11] + " " + r[13]).Trim() + (!string.IsNullOrEmpty(r[14]) ? " · " + r[14] : ""));
-            Kv(sb, "Build / patch level", r[12]); Kv(sb, "Latest hotfix", Dt(r[16]) + (ToInt(r[15]) > 0 ? " (" + r[15] + " installed)" : ""));
-            Kv(sb, "BIOS", r[17]); Kv(sb, "Antivirus", r[18]); Kv(sb, "Secure Boot", r[19]); Kv(sb, "TPM", r[20]);
-            Kv(sb, "MAC", r[21]); Kv(sb, "IP", r[22]); Kv(sb, "Logged on", r[23]);
-            Kv(sb, "Collected", Dt(r[24]) + (!string.IsNullOrEmpty(r[25]) ? " by " + r[25] : ""));
-            sb.Append("</table>");
+            sb.Append(DeviceHeaderHtml(dev)).Append("<div class='invgrid'>");
+            InvBox(sb, "System",
+                new[] { "Name", r[1] }, new[] { "Manufacturer", r[2] }, new[] { "Model", r[3] },
+                new[] { "Chassis", r[5] }, new[] { "Serial", r[4] });
+            InvBox(sb, "Processor",
+                new[] { "CPU", r[6] }, new[] { "Cores", ToInt(r[7]) > 0 ? r[7] : "" });
+            InvBox(sb, "Memory",
+                new[] { "Installed RAM", ToInt(r[8]) > 0 ? (((ToInt(r[8]) + 512) / 1024) + " GB") : "" });
+            InvBox(sb, "Operating system",
+                new[] { "OS", r[11] }, new[] { "Version", r[13] }, new[] { "Architecture", r[14] }, new[] { "Build", r[12] });
+            InvBox(sb, "Firmware & security",
+                new[] { "BIOS", r[17] }, new[] { "Secure Boot", r[19] }, new[] { "TPM", r[20] }, new[] { "Antivirus", r[18] });
+            InvBox(sb, "Graphics", new[] { "GPU", r[10] });
+
+            var disks = new List<string[]>();
+            foreach (var one in (r[9] ?? "").Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int sp = one.IndexOf(' ');
+                disks.Add(sp > 0 ? new[] { one.Substring(0, sp), one.Substring(sp + 1) } : new[] { "Disk", one });
+            }
+            InvBox(sb, "Storage", disks.ToArray());
+
+            var nics = new List<string[]>();
+            if (!string.IsNullOrWhiteSpace(r[21])) nics.Add(new[] { "MAC", r[21] });
+            if (!string.IsNullOrWhiteSpace(r[22])) nics.Add(new[] { "IP", r[22] });
+            InvBox(sb, "Network", nics.ToArray());
+
+            InvBox(sb, "Maintenance",
+                new[] { "Latest hotfix", (Dt(r[16]) + (ToInt(r[15]) > 0 ? " (" + r[15] + " installed)" : "")).Trim() },
+                new[] { "Logged on", r[23] });
+            sb.Append("</div>");
+            sb.Append("<p class='muted'>Collected ").Append(E(Dt(r[24]))).Append(string.IsNullOrEmpty(r[25]) ? "" : " by " + E(r[25])).Append("</p>");
 
             // installed software
             try
@@ -339,6 +359,18 @@ namespace Netlattice
             }
             catch { }
             return Page("Inventory", sb.ToString(), false);
+        }
+
+        // One inventory section: a banner-titled box with label/value rows. Empty-value rows are skipped,
+        // and the whole box is omitted if nothing in it has a value.
+        private static void InvBox(StringBuilder sb, string title, params string[][] rows)
+        {
+            var present = rows.Where(x => x != null && x.Length == 2 && !string.IsNullOrWhiteSpace(x[1])).ToList();
+            if (present.Count == 0) return;
+            sb.Append("<div class='invbox'><div class='bnr'>").Append(E(title)).Append("</div>");
+            foreach (var x in present)
+                sb.Append("<div class='row'><span class='k'>").Append(E(x[0])).Append("</span><span class='v'>").Append(E(x[1])).Append("</span></div>");
+            sb.Append("</div>");
         }
 
         private static void Kv(StringBuilder sb, string k, string v)

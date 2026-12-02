@@ -80,7 +80,7 @@ namespace Netlattice
                     else Html(ctx, ForgetDevicePage(ctx));
                     break;
                 case "/map": if (_store != null) { ctx.Response.StatusCode = 404; Send(ctx, "Map is disabled in database mode; use the Dashboard.", "text/plain"); } else Html(ctx, MapPage()); break;
-                case "/map.svg": Send(ctx, SvgMap.Render(_fleet, _resolver, MapFilterFrom(ctx.Request.QueryString), _probe), "image/svg+xml"); break;
+                case "/map.svg": Send(ctx, SvgMap.Render(_fleet, _resolver, MapFilterFrom(ctx.Request.QueryString), _probe, _cfg.MapIdleSeconds), "image/svg+xml"); break;
                 case "/service": Html(ctx, ServicePage(ctx)); break;
                 case "/mapfilter.js": Send(ctx, MapFilterJs, "application/javascript"); break;
                 case "/report": Send(ctx, ReportWriter.Build(_fleet, _resolver, _rater, DnsOf, PtrOf, Environment.MachineName, _cfg.IngestPort), "text/html; charset=utf-8"); break;
@@ -126,7 +126,7 @@ namespace Netlattice
             sb.Append("</div>");
 
             sb.Append(LinkFilterBar());
-            sb.Append("<div class='mapwrap'><div class='map' data-map>").Append(SvgMap.Render(_fleet, _resolver, MapFilter.All, _probe)).Append("</div></div>");
+            sb.Append("<div class='mapwrap'><div class='map' data-map>").Append(SvgMap.Render(_fleet, _resolver, MapFilter.All, _probe, _cfg.MapIdleSeconds)).Append("</div></div>");
 
             sb.Append("<h2>Devices</h2>");
             sb.Append("<p class='muted'>Tick a device to show it on the map above (all shown by default).</p>");
@@ -317,7 +317,7 @@ namespace Netlattice
 
         private string MapPage()
         {
-            return Page("Network map", LinkFilterBar() + "<div class='mapwrap full'><div class='map' data-map>" + SvgMap.Render(_fleet, _resolver, MapFilter.All, _probe) + "</div></div>" +
+            return Page("Network map", LinkFilterBar() + "<div class='mapwrap full'><div class='map' data-map>" + SvgMap.Render(_fleet, _resolver, MapFilter.All, _probe, _cfg.MapIdleSeconds) + "</div></div>" +
                 "<p class='muted'>Choose which devices appear on the map from the device list on the Dashboard; the choice is remembered here too.</p>", true);
         }
 
@@ -435,6 +435,7 @@ namespace Netlattice
             sb.Append("<table class='form'>");
             Chk(sb, "ProbeHosts", "Probe LAN hosts for map tooltips", _cfg.ProbeHosts, "Reverse DNS + a short TCP connect-scan of common ports, one host at a time, re-checked every 15 minutes. Turn off to do no active scanning.");
             Chk(sb, "MonitorSelf", "Monitor this server", _cfg.MonitorSelf, "Show the machine this collector runs on as a device — its connections, open ports and the processes behind them. Needs the host's /proc mounted read-only: add a Path mapping <b>/proc → /host/proc</b> (Read Only) to the container." + (_self != null ? " <b>Status:</b> " + E(_self.Status) : ""));
+            TxtRow(sb, "MapIdleSeconds", "Show idle connections for (seconds)", _cfg.MapIdleSeconds.ToString(), false, "On the Dashboard map, a connection that has closed or gone idle keeps showing (as a faint dashed line) for this long after it was last active, then drops off. 0 = keep showing until pruned by retention.");
             sb.Append("</table><p><button class='btn' type='submit'>Save settings</button></p></div>");
 
             sb.Append("</form>");
@@ -528,6 +529,7 @@ namespace Netlattice
             if (_probe != null) _probe.Enabled = _cfg.ProbeHosts;
             _cfg.MonitorSelf = f.ContainsKey("MonitorSelf");
             if (_self != null) _self.Enabled = _cfg.MonitorSelf;
+            if (f.TryGetValue("MapIdleSeconds", out var mis) && int.TryParse(mis, out var misv)) _cfg.MapIdleSeconds = Math.Max(0, misv);
 
             ApplyConfig();
             _cfg.Save();
@@ -712,6 +714,13 @@ header{background:#0e1e3c;color:#fff;padding:10px 20px;display:flex;align-items:
 header .logo{font-weight:700;font-size:20px;color:#6aa9ff}header .sub{color:#9fb3cc;font-size:13px}header .up{margin-left:auto;color:#9fb3cc;font-size:13px}
 nav{background:#14263c;padding:0 12px;display:flex;flex-wrap:wrap}
 nav a{color:#cdd8ea;text-decoration:none;padding:10px 14px;font-size:14px}nav a:hover{background:#1d3356;color:#fff}
+.invgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px;align-items:start;margin:10px 0}
+.invbox{border:1px solid #d7dde8;border-radius:8px;overflow:hidden;background:#fff}
+.invbox .bnr{background:#14263c;color:#fff;font-weight:600;padding:9px 14px;font-size:15px}
+.invbox .row{display:flex;justify-content:space-between;gap:16px;padding:9px 14px;border-top:1px solid #eef1f6}
+.invbox .row:first-of-type{border-top:none}
+.invbox .row .k{color:#5b6472}
+.invbox .row .v{color:#1a2230;text-align:right;font-weight:500}
 main{max-width:1300px;margin:0 auto;padding:18px 20px 60px}
 h2{font-size:20px;margin:26px 0 8px}h3{font-size:15px;margin:18px 0 6px;color:#2b3a55}
 .cards{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}

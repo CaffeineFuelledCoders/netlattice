@@ -41,7 +41,7 @@ namespace Netlattice
 
         public static string Render(Fleet fleet, Resolver res) { return Render(fleet, res, MapFilter.All); }
 
-        public static string Render(Fleet fleet, Resolver res, MapFilter f, HostProbe probe = null)
+        public static string Render(Fleet fleet, Resolver res, MapFilter f, HostProbe probe = null, int idleSeconds = 0)
         {
             f = f ?? MapFilter.All;
             var owners = fleet.IpOwners();
@@ -57,7 +57,9 @@ namespace Netlattice
             Place(devices.Select(d => "d:" + d.Id).ToList(), cx, cy, rDev, pos, -Math.PI / 2);
 
             // other hosts (not Netlattice devices), only for the devices being shown
-            var hostConns = fleet.AllConns().Where(c => c.HasRemote && !c.IsListening && !c.IsUdp && shown.Contains(c.DeviceId) && !owners.ContainsKey(c.RemoteIp.ToString())).ToList();
+            // A closed/idle connection stays on the map for idleSeconds after it was last active, then drops off (0 = no cutoff).
+            var hostConns = fleet.AllConns().Where(c => c.HasRemote && !c.IsListening && !c.IsUdp && shown.Contains(c.DeviceId) && !owners.ContainsKey(c.RemoteIp.ToString())
+                && (c.Active || idleSeconds <= 0 || (DateTime.Now - c.LastSeen).TotalSeconds <= idleSeconds)).ToList();
             var lanHosts = !f.Lan ? new List<string>() : hostConns.Where(c => Resolver.Scope(c.RemoteIp) != "Internet").Select(c => c.RemoteIp.ToString()).Distinct().Take(40).ToList();
             var netHosts = !f.Net ? new List<string>() : hostConns.Where(c => Resolver.Scope(c.RemoteIp) == "Internet")
                 .GroupBy(c => c.RemoteIp.ToString()).OrderByDescending(g => g.Count()).Select(g => g.Key).Take(60).ToList();

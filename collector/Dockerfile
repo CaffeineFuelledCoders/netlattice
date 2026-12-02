@@ -17,7 +17,7 @@ FROM mcr.microsoft.com/dotnet/runtime:8.0 AS runtime
 LABEL org.opencontainers.image.title="Netlattice Collector" \
       org.opencontainers.image.description="Network-connection collector and website rater for Unraid/Docker. Receives reports from Netlattice agents and serves a web UI." \
       org.opencontainers.image.vendor="Caffeine Coders" \
-      org.opencontainers.image.version="3.1.3"
+      org.opencontainers.image.version="3.1.4"
 
 # curl is only needed for the container HEALTHCHECK.
 # libsqlite3-0 provides the native SQLite library used (via P/Invoke) when the optional
