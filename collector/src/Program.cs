@@ -130,6 +130,8 @@ namespace Netlattice
             {
                 try
                 {
+                    lock (fleet.Sync)
+                    {
                     // 1. Drain whatever agents have reported since the last tick.
                     Tuple<Report, string> item;
                     int guard = 0, applied = 0;
@@ -215,6 +217,7 @@ namespace Netlattice
                         Log("devices=" + fleet.Devices.Count + " online=" + fleet.Devices.Values.Count(d => d.Online)
                             + " reports=" + server.Accepted + (server.Rejected > 0 ? " rejected=" + server.Rejected : "")
                             + " rated=" + rater.Rated + (server.LastRejectReason.Length > 0 ? " lastReject=" + server.LastRejectReason : ""));
+                    }
                     }
                 }
                 catch (Exception ex) { Log("loop error: " + ex.Message); }

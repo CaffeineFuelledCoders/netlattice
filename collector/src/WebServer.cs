@@ -52,8 +52,28 @@ namespace Netlattice
                 HttpListenerContext ctx;
                 try { ctx = _listener.GetContext(); }
                 catch { if (_stop) break; continue; }
-                ThreadPool.QueueUserWorkItem(_ => { try { Handle(ctx); } catch (Exception ex) { Console.WriteLine(DateTime.UtcNow.ToString("HH:mm:ss") + "Z  web error " + ctx.Request.Url.AbsolutePath + ": " + ex); try { ctx.Response.Abort(); } catch { } } });
+                ThreadPool.QueueUserWorkItem(_ => { try { Handle(ctx); } catch (Exception ex) { Console.WriteLine(DateTime.UtcNow.ToString("HH:mm:ss") + "Z  web error " + ctx.Request.Url.AbsolutePath + ": " + ex); SafeFail(ctx); } });
             }
+        }
+
+        // Renders that read the live fleet run under the fleet lock so the background loop can't mutate a
+        // collection mid-enumeration; the string is built under the lock and sent outside it.
+        private string Locked(Func<string> render) { lock (_fleet.Sync) { return render(); } }
+
+        // Last-resort response when a handler throws before anything was sent: a short auto-refreshing page,
+        // so the browser recovers on its own instead of sitting on a permanent blank (the old Abort() did).
+        private static void SafeFail(HttpListenerContext ctx)
+        {
+            try
+            {
+                var b = System.Text.Encoding.UTF8.GetBytes("<!doctype html><html><head><meta http-equiv='refresh' content='3'></head><body style='font-family:Segoe UI,Arial,sans-serif;color:#555;padding:24px'>One moment — refreshing…</body></html>");
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentType = "text/html; charset=utf-8";
+                ctx.Response.ContentLength64 = b.Length;
+                ctx.Response.OutputStream.Write(b, 0, b.Length);
+                ctx.Response.OutputStream.Close();
+            }
+            catch { try { ctx.Response.Abort(); } catch { } }
         }
 
         private void Handle(HttpListenerContext ctx)
@@ -62,12 +82,12 @@ namespace Netlattice
             if (path.Length == 0) path = "/";
             switch (path)
             {
-                case "/": Html(ctx, Dashboard()); break;
-                case "/devices": Html(ctx, _store != null ? DevicesPageDb(ctx) : DevicesPage()); break;
-                case "/sites": Html(ctx, _store != null ? SitesPageDb(ctx) : SitesPage()); break;
-                case "/ports": Html(ctx, _store != null ? PortsPageDb(ctx) : PortsPage()); break;
-                case "/connections": Html(ctx, _store != null ? ConnectionsPageDb(ctx) : ConnectionsPage()); break;
-                case "/inventory": Html(ctx, _store != null ? InventoryPageDb(ctx) : InventoryPage()); break;
+                case "/": Html(ctx, Locked(Dashboard)); break;
+                case "/devices": Html(ctx, Locked(() => _store != null ? DevicesPageDb(ctx) : DevicesPage())); break;
+                case "/sites": Html(ctx, Locked(() => _store != null ? SitesPageDb(ctx) : SitesPage())); break;
+                case "/ports": Html(ctx, Locked(() => _store != null ? PortsPageDb(ctx) : PortsPage())); break;
+                case "/connections": Html(ctx, Locked(() => _store != null ? ConnectionsPageDb(ctx) : ConnectionsPage())); break;
+                case "/inventory": Html(ctx, Locked(() => _store != null ? InventoryPageDb(ctx) : InventoryPage())); break;
                 case "/settings": SettingsRoute(ctx); break;
                 case "/recheck": _rater.ClearCache(); Redirect(ctx, "/settings?rechecked=1"); break;
                 case "/alert-test": _syslog.SendTest(); Redirect(ctx, "/settings?tested=1"); break;
@@ -76,16 +96,16 @@ namespace Netlattice
                 case "/forget":
                     if (_store == null) { ctx.Response.StatusCode = 404; Send(ctx, "Not in database mode.", "text/plain"); break; }
                     if (ctx.Request.QueryString["confirm"] == "1")
-                    { _store.ForgetDevice(ctx.Request.QueryString["dev"] ?? ""); Redirect(ctx, "/devices?forgot=1"); }
-                    else Html(ctx, ForgetDevicePage(ctx));
+                    { lock (_fleet.Sync) { _store.ForgetDevice(ctx.Request.QueryString["dev"] ?? ""); } Redirect(ctx, "/devices?forgot=1"); }
+                    else Html(ctx, Locked(() => ForgetDevicePage(ctx)));
                     break;
-                case "/map": if (_store != null) { ctx.Response.StatusCode = 404; Send(ctx, "Map is disabled in database mode; use the Dashboard.", "text/plain"); } else Html(ctx, MapPage()); break;
-                case "/map.svg": Send(ctx, SvgMap.Render(_fleet, _resolver, MapFilterFrom(ctx.Request.QueryString), _probe, _cfg.MapIdleSeconds), "image/svg+xml"); break;
-                case "/service": Html(ctx, ServicePage(ctx)); break;
+                case "/map": if (_store != null) { ctx.Response.StatusCode = 404; Send(ctx, "Map is disabled in database mode; use the Dashboard.", "text/plain"); } else Html(ctx, Locked(MapPage)); break;
+                case "/map.svg": Send(ctx, Locked(() => SvgMap.Render(_fleet, _resolver, MapFilterFrom(ctx.Request.QueryString), _probe, _cfg.MapIdleSeconds)), "image/svg+xml"); break;
+                case "/service": Html(ctx, Locked(() => ServicePage(ctx))); break;
                 case "/mapfilter.js": Send(ctx, MapFilterJs, "application/javascript"); break;
-                case "/report": Send(ctx, ReportWriter.Build(_fleet, _resolver, _rater, DnsOf, PtrOf, Environment.MachineName, _cfg.IngestPort), "text/html; charset=utf-8"); break;
+                case "/report": Send(ctx, Locked(() => ReportWriter.Build(_fleet, _resolver, _rater, DnsOf, PtrOf, Environment.MachineName, _cfg.IngestPort)), "text/html; charset=utf-8"); break;
                 case "/cmdb": Cmdb(ctx); break;
-                case "/api/state.json": Send(ctx, StateJson(), "application/json"); break;
+                case "/api/state.json": Send(ctx, Locked(StateJson), "application/json"); break;
                 case "/health": Send(ctx, "OK", "text/plain"); break;
                 case "/icon.png": case "/favicon.ico": SendBytes(ctx, Icon.Png, "image/png"); break;
                 case "/style.css": Send(ctx, Css, "text/css"); break;

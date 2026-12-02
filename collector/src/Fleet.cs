@@ -60,6 +60,11 @@ namespace Netlattice
         public readonly Dictionary<string, Device> Devices = new Dictionary<string, Device>();
         public int MaxHistoryPerDevice = 20000;
 
+        // Guards all access to the fleet. The background loop mutates devices/connections while web
+        // request threads read them to render pages; without this, a render enumerating a collection
+        // the loop is changing throws and the page comes back blank. Hold it around every read and write.
+        public readonly object Sync = new object();
+
         public Device Apply(Report r, string sourceIp, bool isSelf)
         {
             DateTime now = DateTime.Now;
