@@ -73,28 +73,28 @@ namespace Netlattice
                                     .OrderBy(g => g.First().Server.Name))
             {
                 var server = g.First().Server;
-                string ports = JoinPorts(g.Select(l => PortLabel(l.ServerPort)).Distinct());
+                string ports = PortsLabel(g.Select(l => l.ServerPort));
                 var k = new TNode { Label = server.Name, Sub = server.MainIp, Href = "/service?dev=" + Uri.EscapeDataString(server.Id), Kind = "device", Port = ports };
                 if (expanded.Add(server.Id)) k.Kids = BuildKids(server, depth + 1, links, owners, dns, ptr, expanded);
                 else k.Kind = "ref";   // already shown in another branch — leaf, still clickable
                 kids.Add(k);
             }
 
-            var internal_ = new Dictionary<string, SortedSet<string>>();
+            var internal_ = new Dictionary<string, SortedSet<int>>();
             var internet = new HashSet<string>();
             foreach (var c in dev.Conns.Values.Where(c => c.HasRemote && !c.IsListening && !c.IsUdp && !IPAddress.IsLoopback(c.RemoteIp)))
             {
                 string ip = c.RemoteIp.ToString();
                 if (owners.ContainsKey(ip)) continue;                 // monitored (handled above) or self
                 if (Resolver.Scope(c.RemoteIp) == "Internet") internet.Add(ip);
-                else { if (!internal_.ContainsKey(ip)) internal_[ip] = new SortedSet<string>(); internal_[ip].Add(PortLabel(c.RemotePort)); }
+                else { if (!internal_.ContainsKey(ip)) internal_[ip] = new SortedSet<int>(); internal_[ip].Add(c.RemotePort); }
             }
             int shown = 0;
             foreach (var kv in internal_.OrderBy(k => k.Key))
             {
                 if (shown++ >= MaxLeafPerNode) break;
                 string name = HostName(dev, kv.Key, dns, ptr);
-                kids.Add(new TNode { Label = name, Sub = name == kv.Key ? null : kv.Key, Kind = "host", Port = JoinPorts(kv.Value) });
+                kids.Add(new TNode { Label = name, Sub = name == kv.Key ? null : kv.Key, Kind = "host", Port = PortsLabel(kv.Value) });
             }
             if (internal_.Count > shown)
                 kids.Add(new TNode { Label = "+" + (internal_.Count - shown) + " more internal", Kind = "more" });
@@ -109,22 +109,22 @@ namespace Netlattice
             foreach (var g in links.Where(l => l.Server.Id == focal.Id && l.Client.Id != focal.Id).GroupBy(l => l.Client.Id).OrderBy(g => g.First().Client.Name))
             {
                 var cl = g.First().Client;
-                list.Add(new TNode { Label = cl.Name, Sub = cl.MainIp, Href = "/service?dev=" + Uri.EscapeDataString(cl.Id), Kind = "device", Port = string.Join(" ", g.Select(l => PortLabel(l.ServerPort)).Distinct()) });
+                list.Add(new TNode { Label = cl.Name, Sub = cl.MainIp, Href = "/service?dev=" + Uri.EscapeDataString(cl.Id), Kind = "device", Port = PortsLabel(g.Select(l => l.ServerPort)) });
             }
-            var inHosts = new Dictionary<string, SortedSet<string>>();
-            var exposed = new SortedSet<string>();
+            var inHosts = new Dictionary<string, SortedSet<int>>();
+            var exposed = new SortedSet<int>();
             foreach (var c in focal.Conns.Values.Where(c => c.HasRemote && !c.IsUdp && c.Active && !IPAddress.IsLoopback(c.RemoteIp)))
             {
                 if (!focal.ListensOn(c.LocalPort, false)) continue;
                 string rip = c.RemoteIp.ToString();
                 if (owners.ContainsKey(rip)) continue;
-                if (Resolver.Scope(c.RemoteIp) == "Internet") exposed.Add(PortLabel(c.LocalPort));
-                else { if (!inHosts.ContainsKey(rip)) inHosts[rip] = new SortedSet<string>(); inHosts[rip].Add(PortLabel(c.LocalPort)); }
+                if (Resolver.Scope(c.RemoteIp) == "Internet") exposed.Add(c.LocalPort);
+                else { if (!inHosts.ContainsKey(rip)) inHosts[rip] = new SortedSet<int>(); inHosts[rip].Add(c.LocalPort); }
             }
             foreach (var kv in inHosts.OrderBy(k => k.Key))
-                list.Add(new TNode { Label = HostName(focal, kv.Key, dns, ptr), Sub = kv.Key, Kind = "host", Port = string.Join(" ", kv.Value) });
+                list.Add(new TNode { Label = HostName(focal, kv.Key, dns, ptr), Sub = kv.Key, Kind = "host", Port = PortsLabel(kv.Value) });
             if (exposed.Count > 0)
-                list.Add(new TNode { Label = "Internet Exposed", Sub = string.Join(" ", exposed), Kind = "exposed", Port = string.Join(" ", exposed) });
+                list.Add(new TNode { Label = "Internet Exposed", Sub = PortsLabel(exposed), Kind = "exposed", Port = PortsLabel(exposed) });
             return list;
         }
 
@@ -207,11 +207,23 @@ namespace Netlattice
             if (!string.IsNullOrEmpty(port)) PortChip(sb, (x1 + x2) / 2.0, (y1 + y2) / 2.0, port);
         }
         private static double ChipW(string port) => port.Length * 6.2 + 10;
-        private static string JoinPorts(IEnumerable<string> ports, int max = 6)
+        private const int EphemeralFrom = 49152;   // IANA dynamic/private range: a fresh one per outbound connection
+
+        // Build a port chip: list the real service ports (capped), and fold the ephemeral churn into a
+        // single "ephemeral xN" so a host that made hundreds of outbound connections doesn't flood the map.
+        private static string PortsLabel(IEnumerable<int> ports, int max = 6)
         {
-            var list = ports.ToList();
-            return list.Count <= max ? string.Join(", ", list)
-                 : string.Join(", ", list.Take(max)) + " +" + (list.Count - max);
+            var distinct = ports.Distinct().ToList();
+            var real = distinct.Where(p => p < EphemeralFrom).OrderBy(p => p).Select(PortLabel).ToList();
+            int eph = distinct.Count(p => p >= EphemeralFrom);
+            string realStr = real.Count <= max ? string.Join(", ", real)
+                           : string.Join(", ", real.Take(max)) + " +" + (real.Count - max);
+            if (eph > 0)
+            {
+                string e = "ephemeral ×" + eph;
+                return real.Count == 0 ? e : realStr + ", " + e;
+            }
+            return realStr;
         }
         private static void PortChip(StringBuilder sb, double x, double y, string port)
         {
