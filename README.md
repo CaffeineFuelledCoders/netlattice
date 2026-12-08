@@ -35,7 +35,7 @@ Point your Windows agents at the server's IP on port **47800**, then open the we
 
 ## Software-exploit warnings (CISA KEV)
 
-Turn on **Warn on exploited software** in Settings and the Collector checks every device's installed software against the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) feed. The Inventory page then opens on a network-wide warning of any software with an *actively-exploited* vulnerability, and each affected device's software list flags the items as **Patch/update required**. It's advisory — KEV carries no version data, so a match means "verify this product is patched," and every hit shows its CVE id.
+Turn on **Warn on exploited software** in Settings and the Collector checks every device's installed software against the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) feed (which decides *which* vulnerabilities matter — the ones being actively exploited) and the [NVD](https://nvd.nist.gov/) version ranges (which decide whether the *installed version* is actually below the fix). The Inventory page opens on a network-wide list of software that genuinely **needs upgrading**, each row showing the fixed version to move to; a fully-patched product doesn't appear. Each affected device's software list flags the items with the required action and the CVE id. An NVD API key (free, optional, in Settings) speeds up lookups; results are cached.
 
 ## Monitor the Unraid server itself
 

@@ -398,6 +398,7 @@ namespace Netlattice
             KeyRow(sb, "CfToken", "Cloudflare API token", _cfg.CfToken, "Radar Read (add Account › Intel › Read to enable domain intelligence). <a href='https://dash.cloudflare.com/profile/api-tokens' target='_blank' rel='noopener'>How to get a token</a>");
             TxtRow(sb, "CfAccount", "Cloudflare account ID", _cfg.CfAccount, false, "Only needed for domain intelligence lookups. <a href='https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/' target='_blank' rel='noopener'>Where's my account ID?</a>");
             KeyRow(sb, "VtKey", "VirusTotal API key", _cfg.VtKey, "<a href='https://www.virustotal.com/gui/join-us' target='_blank' rel='noopener'>Get a free key</a> from your VirusTotal account.");
+            KeyRow(sb, "NvdApiKey", "NVD API key (optional)", _cfg.NvdApiKey, "Speeds up CVE version lookups for the exploit warnings. Works without one (slower, cached). <a href='https://nvd.nist.gov/developers/request-an-api-key' target='_blank' rel='noopener'>Request a free key</a>.");
             sb.Append("</table>");
             sb.Append("<p><button class='btn' type='submit'>Save settings</button> " +
                       "<a class='btn ghost' href='/recheck' onclick=\"return confirm('Re-check every site against the current sources?')\">Re-check all sites now</a></p>");
@@ -505,6 +506,7 @@ namespace Netlattice
             {
                 if (clear == "CfToken") _cfg.CfToken = "";
                 else if (clear == "VtKey") _cfg.VtKey = "";
+                else if (clear == "NvdApiKey") { _cfg.NvdApiKey = ""; if (_cve != null) _cve.NvdApiKey = ""; }
                 else if (clear == "CfAccount") _cfg.CfAccount = "";
                 else if (clear == "PushoverToken") _cfg.PushoverToken = "";
                 else if (clear == "PushoverUser") _cfg.PushoverUser = "";
@@ -526,6 +528,7 @@ namespace Netlattice
             // keys: only replace when a new value is supplied
             if (f.TryGetValue("CfToken", out var t) && t.Trim().Length > 0) _cfg.CfToken = t.Trim();
             if (f.TryGetValue("VtKey", out var vk) && vk.Trim().Length > 0) _cfg.VtKey = vk.Trim();
+            if (f.TryGetValue("NvdApiKey", out var nk) && nk.Trim().Length > 0) _cfg.NvdApiKey = nk.Trim();
             if (f.TryGetValue("CfAccount", out var ca)) _cfg.CfAccount = ca.Trim();
 
             _cfg.SyslogEnabled = f.ContainsKey("SyslogEnabled");
@@ -557,6 +560,7 @@ namespace Netlattice
             if (_cve != null)
             {
                 _cve.Enabled = _cfg.CveWarn;
+                _cve.NvdApiKey = _cfg.NvdApiKey;
                 if (_cfg.CveWarn && !cveWas) new System.Threading.Thread(() => { try { _cve.Refresh(); } catch { } }) { IsBackground = true }.Start();
             }
 

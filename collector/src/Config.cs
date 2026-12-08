@@ -19,6 +19,7 @@ namespace Netlattice
         public string CfToken = "";
         public string CfAccount = "";
         public string VtKey = "";
+        public string NvdApiKey = "";          // optional NVD API key (faster CVE version lookups)
         public bool UseUt1 = true, UseRadar = true, UseVt = true, UseIntel = true, UseFamily = true, UseHints = true;
 
         // syslog (optional)
@@ -75,6 +76,7 @@ namespace Netlattice
             c.CfToken = Env("CF_TOKEN", "");
             c.CfAccount = Env("CF_ACCOUNT_ID", "");
             c.VtKey = Env("VT_KEY", "");
+            c.NvdApiKey = Env("NVD_API_KEY", "");
             c.UseUt1 = EnvBool("RATE_UT1", true);
             c.UseRadar = EnvBool("RATE_RADAR", true);
             c.UseVt = EnvBool("RATE_VIRUSTOTAL", true);
@@ -127,6 +129,7 @@ namespace Netlattice
             CfToken = s.Get("CfToken", CfToken);
             CfAccount = s.Get("CfAccount", CfAccount);
             VtKey = s.Get("VtKey", VtKey);
+            NvdApiKey = s.Get("NvdApiKey", NvdApiKey);
             UseUt1 = Bool(s.Get("UseUt1"), UseUt1);
             UseRadar = Bool(s.Get("UseRadar"), UseRadar);
             UseVt = Bool(s.Get("UseVt"), UseVt);
@@ -163,6 +166,7 @@ namespace Netlattice
             s.Set("CfToken", CfToken);
             s.Set("CfAccount", CfAccount);
             s.Set("VtKey", VtKey);
+            s.Set("NvdApiKey", NvdApiKey);
             s.Set("UseUt1", UseUt1 ? "1" : "0");
             s.Set("UseRadar", UseRadar ? "1" : "0");
             s.Set("UseVt", UseVt ? "1" : "0");
