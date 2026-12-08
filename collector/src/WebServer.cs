@@ -26,14 +26,15 @@ namespace Netlattice
         private Store _store => _holder != null ? _holder.Store : null;   // null unless DB persistence is enabled
         private readonly HostProbe _probe;         // null unless LAN host probing is enabled
         private readonly LocalProbe _self;         // built-in agent for the host the collector runs on
+        private readonly CveFeed _cve;             // CISA KEV: actively-exploited-vulnerability warnings
         private readonly Acks _acks;
         private readonly DateTime _started = DateTime.Now;
         private Thread _thread;
         private volatile bool _stop;
 
-        public WebServer(Fleet fleet, SiteRater rater, Resolver resolver, Config cfg, SyslogReporter syslog, StoreHolder holder = null, HostProbe probe = null, LocalProbe self = null)
+        public WebServer(Fleet fleet, SiteRater rater, Resolver resolver, Config cfg, SyslogReporter syslog, StoreHolder holder = null, HostProbe probe = null, LocalProbe self = null, CveFeed cve = null)
         {
-            _fleet = fleet; _rater = rater; _resolver = resolver; _cfg = cfg; _syslog = syslog; _holder = holder; _probe = probe; _self = self;
+            _fleet = fleet; _rater = rater; _resolver = resolver; _cfg = cfg; _syslog = syslog; _holder = holder; _probe = probe; _self = self; _cve = cve;
             _acks = new Acks(cfg.DataDir);
             _listener.Prefixes.Add("http://*:" + cfg.WebPort + "/");
         }
@@ -456,6 +457,7 @@ namespace Netlattice
             Chk(sb, "ProbeHosts", "Probe LAN hosts for map tooltips", _cfg.ProbeHosts, "Reverse DNS + a short TCP connect-scan of common ports, one host at a time, re-checked every 15 minutes. Turn off to do no active scanning.");
             Chk(sb, "MonitorSelf", "Monitor this server", _cfg.MonitorSelf, "Show the machine this collector runs on as a device — its connections, open ports and the processes behind them. Needs the host's /proc mounted read-only: add a Path mapping <b>/proc → /host/proc</b> (Read Only) to the container." + (_self != null ? " <b>Status:</b> " + E(_self.Status) : ""));
             TxtRow(sb, "MapIdleSeconds", "Show idle connections for (seconds)", _cfg.MapIdleSeconds.ToString(), false, "On the Dashboard map, a connection that has closed or gone idle keeps showing (as a faint dashed line) for this long after it was last active, then drops off. 0 = keep showing until pruned by retention.");
+            Chk(sb, "CveWarn", "Warn on exploited software (CISA KEV)", _cfg.CveWarn, "Check each device's installed software against the CISA Known Exploited Vulnerabilities feed and flag software with actively-exploited vulnerabilities on the Inventory page. Advisory — a match means 'patch and verify', since KEV lists no version data." + (_cve != null ? " <b>Feed:</b> " + E(_cve.Status) : ""));
             sb.Append("</table><p><button class='btn' type='submit'>Save settings</button></p></div>");
 
             sb.Append("</form>");
@@ -550,6 +552,13 @@ namespace Netlattice
             _cfg.MonitorSelf = f.ContainsKey("MonitorSelf");
             if (_self != null) _self.Enabled = _cfg.MonitorSelf;
             if (f.TryGetValue("MapIdleSeconds", out var mis) && int.TryParse(mis, out var misv)) _cfg.MapIdleSeconds = Math.Max(0, misv);
+            bool cveWas = _cfg.CveWarn;
+            _cfg.CveWarn = f.ContainsKey("CveWarn");
+            if (_cve != null)
+            {
+                _cve.Enabled = _cfg.CveWarn;
+                if (_cfg.CveWarn && !cveWas) new System.Threading.Thread(() => { try { _cve.Refresh(); } catch { } }) { IsBackground = true }.Start();
+            }
 
             ApplyConfig();
             _cfg.Save();
@@ -742,6 +751,18 @@ nav a{color:#cdd8ea;text-decoration:none;padding:10px 14px;font-size:14px}nav a:
 .invbox .row .k{color:#5b6472}
 .invbox .row .v{color:#1a2230;text-align:right;font-weight:500}
 .invbox .row .v.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px;font-weight:600}
+.cvebox{border:1px solid #d7dde8;border-radius:8px;overflow:hidden;margin:0 0 16px;background:#fff}
+.cvebox .bnr{padding:9px 14px;font-weight:600;color:#fff;background:#14263c}
+.cvebox.warn .bnr{background:#7a2d2d}
+.cvebox.ok .bnr{background:#1f5130}
+.cvebox .crow{padding:10px 14px;border-top:1px solid #eef1f6}
+.cvetbl{width:100%;border-collapse:collapse}
+.cvetbl th,.cvetbl td{text-align:left;padding:8px 14px;border-top:1px solid #eef1f6;font-size:14px}
+.cvetbl th{color:#5b6472;font-weight:600}
+.pill{display:inline-block;background:#7a2d2d;color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.ransom{background:#9a1c1c}
+tr.swflag td{background:#fdf0f0}
+td.mono,.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
 main{max-width:1300px;margin:0 auto;padding:18px 20px 60px}
 h2{font-size:20px;margin:26px 0 8px}h3{font-size:15px;margin:18px 0 6px;color:#2b3a55}
 .cards{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}

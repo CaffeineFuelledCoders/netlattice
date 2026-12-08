@@ -79,12 +79,27 @@ namespace Netlattice
                     : "host /proc NOT mounted at " + cfg.HostProc + " — add a read-only Path mapping /proc, see the template") + ")"
                 : "monitor-self disabled (enable in Settings or MONITOR_SELF=1, and mount the host /proc read-only)");
 
+            // CISA KEV feed: flag installed software with actively-exploited vulnerabilities. Refreshed daily
+            // on its own thread (it does a network fetch, so it never runs inside the fleet lock).
+            var cve = new CveFeed(cfg.CveWarn);
+            Log(cfg.CveWarn ? "CVE warnings ENABLED (CISA KEV feed)" : "CVE warnings disabled (enable in Settings)");
+            new Thread(() =>
+            {
+                DateTime last = DateTime.MinValue;
+                while (!_quit.IsSet)
+                {
+                    try { if (cve.Enabled && (DateTime.Now - last).TotalHours >= 24) { cve.Refresh(); last = DateTime.Now; } }
+                    catch (Exception ex) { Log("KEV refresh error: " + ex.Message); }
+                    _quit.Wait(TimeSpan.FromMinutes(5));
+                }
+            }) { IsBackground = true, Name = "Netlattice KEV" }.Start();
+
             var server = new CollectorServer { Key = cfg.Key, AutoInventory = true };
             try { server.Start(cfg.IngestPort); }
             catch (Exception ex) { Log("FATAL: cannot listen on ingest port " + cfg.IngestPort + ": " + ex.Message); return 1; }
             Log("listening for agents on tcp/" + cfg.IngestPort + (cfg.Key.Length > 0 ? " (shared key required)" : ""));
 
-            var web = new WebServer(fleet, rater, resolver, cfg, syslog, holder, probe, self);
+            var web = new WebServer(fleet, rater, resolver, cfg, syslog, holder, probe, self, cve);
             try { web.Start(); }
             catch (Exception ex) { Log("FATAL: cannot serve web UI on port " + cfg.WebPort + ": " + ex.Message); return 1; }
             Log("web UI on http://0.0.0.0:" + cfg.WebPort + "/");

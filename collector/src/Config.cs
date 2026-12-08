@@ -59,6 +59,7 @@ namespace Netlattice
         public int SelfIntervalSeconds = 10;        // how often to snapshot the host
         public string SelfName = "";                // optional override for the host's displayed name
         public int MapIdleSeconds = 120;            // how long a closed/idle connection stays on the dashboard map (0 = until pruned)
+        public bool CveWarn = false;                // check installed software against CISA KEV (actively-exploited vulnerabilities)
 
         public static Config Load()
         {
@@ -104,6 +105,7 @@ namespace Netlattice
             c.SelfIntervalSeconds = EnvInt("MONITOR_SELF_INTERVAL", 10);
             c.SelfName = Env("NETLATTICE_SELF_NAME", "");
             c.MapIdleSeconds = EnvInt("MAP_IDLE_SECONDS", 120);
+            c.CveWarn = EnvInt("CVE_WARN", 0) != 0;
 
             // Anything saved from the web Settings page overrides the environment defaults,
             // so changes made in the browser persist across restarts.
@@ -149,6 +151,7 @@ namespace Netlattice
             ProbeHosts = s.GetInt("ProbeHosts", ProbeHosts ? 1 : 0) != 0;
             MonitorSelf = s.GetInt("MonitorSelf", MonitorSelf ? 1 : 0) != 0;
             MapIdleSeconds = s.GetInt("MapIdleSeconds", MapIdleSeconds);
+            CveWarn = s.GetInt("CveWarn", CveWarn ? 1 : 0) != 0;
         }
 
         /// <summary>Persist the web-editable settings to the /config volume.</summary>
@@ -184,6 +187,7 @@ namespace Netlattice
             s.Set("ProbeHosts", ProbeHosts ? "1" : "0");
             s.Set("MonitorSelf", MonitorSelf ? "1" : "0");
             s.Set("MapIdleSeconds", MapIdleSeconds.ToString());
+            s.Set("CveWarn", CveWarn ? "1" : "0");
             Saved = true;
             s.Save();
         }

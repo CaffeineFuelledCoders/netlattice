@@ -33,6 +33,10 @@ Map `/config` to a persistent share (e.g. `/mnt/user/appdata/netlattice-collecto
 
 Point your Windows agents at the server's IP on port **47800**, then open the web UI on port **8080**.
 
+## Software-exploit warnings (CISA KEV)
+
+Turn on **Warn on exploited software** in Settings and the Collector checks every device's installed software against the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) feed. The Inventory page then opens on a network-wide warning of any software with an *actively-exploited* vulnerability, and each affected device's software list flags the items as **Patch/update required**. It's advisory — KEV carries no version data, so a match means "verify this product is patched," and every hit shows its CVE id.
+
 ## Monitor the Unraid server itself
 
 Optionally, the Collector can report on the machine it runs on — its connections, open ports, the processes behind them, and a hardware/OS inventory (CPU, RAM, disks, BIOS, network cards) — so your Unraid box appears as a device alongside your PCs. Turn on **Monitor this server** in the web UI (Settings) and keep the read-only **`/proc → /host/proc`** mapping that ships in the template. It's read-only: the container can read what the host is doing but cannot change anything.

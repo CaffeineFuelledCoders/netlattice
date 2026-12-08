@@ -308,14 +308,31 @@ namespace Netlattice
             var sb = new StringBuilder("<h2>Inventory (CMDB)</h2><p><a class='btn' href='/cmdb'>Download CMDB CSV files (zip)</a></p>");
             sb.Append(SearchForm("/inventory", "q", "device name, serial or ID…", ctx.Request.QueryString["q"]));
             string picker; string dev = ResolveDevice(ctx.Request.QueryString, "/inventory", out picker);
-            if (dev == null) { sb.Append(picker); return Page("Inventory", sb.ToString(), false); }
+            // Default (no device chosen): this is the network-wide software-exploit warning page.
+            if (dev == null) { sb.Append(CveSummaryHtml()); sb.Append(picker); return Page("Inventory", sb.ToString(), false); }
 
             var r = _store.InventoryByDevice(dev);
             if (r == null) { sb.Append("<p class='muted'>No inventory stored for ").Append(E(DeviceName(dev))).Append(".</p>"); return Page("Inventory", sb.ToString(), false); }
+
+            // Match this device's software against KEV once, up front (used for the callout and the list below).
+            List<WireSoftware> sw;
+            try { sw = Json.Deserialize<List<WireSoftware>>(r[26]) ?? new List<WireSoftware>(); } catch { sw = new List<WireSoftware>(); }
+            var swHits = new Dictionary<string, List<CveFeed.Kev>>();
+            if (_cve != null && _cve.Enabled)
+                foreach (var s in sw)
+                {
+                    var h = _cve.Match(s.N, s.P);
+                    if (h.Count > 0) swHits[s.N + "\u0000" + s.V] = h;
+                }
             // columns: 0 device,1 name,2 manufacturer,3 model,4 serial,5 chassis,6 cpu,7 cores,8 ram_mb,9 disks,10 gpu,
             // 11 os_caption,12 os_build,13 os_release,14 os_arch,15 hotfix_count,16 last_patch,17 bios,18 antivirus,
             // 19 secure_boot,20 tpm,21 mac,22 ip,23 logged_on,24 collected_at,25 collected_by,26 software_json
-            sb.Append(DeviceHeaderHtml(dev)).Append("<div class='invgrid'>");
+            sb.Append(DeviceHeaderHtml(dev));
+            if (swHits.Count > 0)
+                sb.Append("<div class='cvebox warn'><div class='bnr'>⚠ ").Append(swHits.Count)
+                  .Append(swHits.Count == 1 ? " installed program has" : " installed programs have")
+                  .Append(" an actively-exploited vulnerability — patch and verify (see Installed software below)</div></div>");
+            sb.Append("<div class='invgrid'>");
             InvBox(sb, "System",
                 new[] { "Name", r[1] }, new[] { "Manufacturer", r[2] }, new[] { "Model", r[3] },
                 new[] { "Chassis", r[5] }, new[] { "Serial", r[4] });
@@ -364,17 +381,70 @@ namespace Netlattice
             sb.Append("</div>");
             sb.Append("<p class='muted'>Collected ").Append(E(Dt(r[24]))).Append(string.IsNullOrEmpty(r[25]) ? "" : " by " + E(r[25])).Append("</p>");
 
-            // installed software
-            try
+            // installed software — flagged items (KEV hits) shown first, each marked "Patch/update required".
             {
-                var sw = Json.Deserialize<List<WireSoftware>>(r[26]) ?? new List<WireSoftware>();
-                sb.Append("<details class='acked'><summary>Installed software · ").Append(sw.Count).Append("</summary><table><tr><th>Name</th><th>Version</th><th>Publisher</th><th>Installed</th></tr>");
-                foreach (var s in sw.OrderBy(x => x.N, StringComparer.OrdinalIgnoreCase))
-                    sb.Append("<tr>").Append(Td(s.N)).Append(Td(s.V)).Append(Td(s.P)).Append(Td(s.D)).Append("</tr>");
+                bool cveCol = swHits.Count > 0;
+                sb.Append("<details class='acked'").Append(cveCol ? " open" : "").Append("><summary>Installed software · ").Append(sw.Count);
+                if (cveCol) sb.Append(" · <span class='pill ransom'>").Append(swHits.Count).Append(" need patching</span>");
+                sb.Append("</summary><table><tr><th>Name</th><th>Version</th><th>Publisher</th><th>Installed</th>").Append(cveCol ? "<th>CVE</th>" : "").Append("</tr>");
+                foreach (var s in sw.OrderBy(x => swHits.ContainsKey(x.N + "\u0000" + x.V) ? 0 : 1).ThenBy(x => x.N, StringComparer.OrdinalIgnoreCase))
+                {
+                    List<CveFeed.Kev> h; bool flag = swHits.TryGetValue(s.N + "\u0000" + s.V, out h);
+                    sb.Append(flag ? "<tr class='swflag'>" : "<tr>");
+                    sb.Append("<td>").Append(E(s.N)).Append(flag ? " <span class='pill'>Patch/update required</span>" : "").Append("</td>");
+                    sb.Append(Td(s.V)).Append(Td(s.P)).Append(Td(s.D));
+                    if (cveCol) sb.Append("<td class='mono'>").Append(flag ? E(string.Join(", ", h.Select(k => k.Cve).Where(c => !string.IsNullOrEmpty(c)).Distinct().Take(4))) : "").Append("</td>");
+                    sb.Append("</tr>");
+                }
                 sb.Append("</table></details>");
             }
-            catch { }
             return Page("Inventory", sb.ToString(), false);
+        }
+
+        // The network-wide software-exploit warning: every device's installed software matched against CISA KEV.
+        private string CveSummaryHtml()
+        {
+            if (_cve == null || !_cve.Enabled)
+                return "<div class='cvebox'><div class='bnr'>Software exploit warnings</div><div class='crow muted'>Turn on “Warn on exploited software” in Settings to scan installed software against the CISA Known Exploited Vulnerabilities feed.</div></div>";
+            if (_cve.Count == 0)
+                return "<div class='cvebox'><div class='bnr'>Software exploit warnings</div><div class='crow muted'>KEV feed not loaded yet — " + E(_cve.Status) + ".</div></div>";
+
+            var rows = new List<string[]>();   // 0 device-name, 1 device-id, 2 software, 3 version, 4 cves, 5 ransomware
+            int devices = 0, flagged = 0;
+            foreach (var inv in _store.AllInventoryForCmdb())
+            {
+                devices++;
+                List<WireSoftware> sw;
+                try { sw = Json.Deserialize<List<WireSoftware>>(inv[26]) ?? new List<WireSoftware>(); } catch { continue; }
+                bool any = false;
+                foreach (var s in sw)
+                {
+                    var hits = _cve.Match(s.N, s.P);
+                    if (hits.Count == 0) continue;
+                    any = true;
+                    bool ransom = hits.Any(k => k.Ransomware);
+                    string cves = string.Join(", ", hits.Select(k => k.Cve).Where(c => !string.IsNullOrEmpty(c)).Distinct().Take(6));
+                    rows.Add(new[] { inv[1], inv[0], s.N, s.V ?? "", cves, ransom ? "1" : "0" });
+                }
+                if (any) flagged++;
+            }
+
+            var sb = new StringBuilder();
+            if (rows.Count == 0)
+                return "<div class='cvebox ok'><div class='bnr'>Software exploit warnings</div><div class='crow'>✓ No actively-exploited software found across " + devices + " device(s). <span class='muted'>" + E(_cve.Status) + "</span></div></div>";
+
+            rows = rows.OrderByDescending(x => x[5]).ThenBy(x => x[0], StringComparer.OrdinalIgnoreCase).ToList();
+            sb.Append("<div class='cvebox warn'><div class='bnr'>⚠ Software exploits on the network — ").Append(flagged).Append(" of ").Append(devices).Append(" device(s) need patching</div>");
+            sb.Append("<table class='cvetbl'><tr><th>Device</th><th>Software</th><th>Version</th><th>Actively-exploited CVE</th><th>Risk</th></tr>");
+            foreach (var f in rows)
+            {
+                sb.Append("<tr><td><a href='/inventory?q=").Append(Uri.EscapeDataString(f[1])).Append("'>").Append(E(f[0])).Append("</a></td>")
+                  .Append(Td(f[2])).Append(Td(f[3]))
+                  .Append("<td class='mono'>").Append(E(f[4])).Append("</td>")
+                  .Append("<td>").Append(f[5] == "1" ? "<span class='pill ransom'>ransomware</span>" : "<span class='pill'>exploited</span>").Append("</td></tr>");
+            }
+            sb.Append("</table><div class='crow muted'>KEV lists no version data, so each row means “verify this product is patched to the vendor's fixed release”. ").Append(E(_cve.Status)).Append("</div></div>");
+            return sb.ToString();
         }
 
         // One inventory section: a banner-titled box with label/value rows. Empty-value rows are skipped,
