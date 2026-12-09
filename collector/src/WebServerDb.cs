@@ -149,10 +149,30 @@ namespace Netlattice
             var sb = new StringBuilder("<h2>Forget device</h2>");
             sb.Append("<p>Remove <b>").Append(E(name)).Append("</b> <span class='muted'>(").Append(E(dev)).Append(")</span> from the database?</p>");
             sb.Append("<p class='muted'>This permanently deletes its stored <b>ports, connections and inventory</b>. It does not touch website-visit history (that is kept per user, not per device). " +
-                      "If the device is still running an agent it will simply re-appear on its next report — so only forget a device you know is gone, such as the stale half of a duplicate.</p>");
+                      "If the device is still running an agent it will re-register from scratch on its next report — the collector re-requests a fresh inventory — so only forget a device you know is gone, such as the stale half of a duplicate.</p>");
             sb.Append("<p><a class='btn' href='/forget?confirm=1&dev=").Append(Uri.EscapeDataString(dev)).Append("'>Forget device</a> ");
             sb.Append("<a class='btn ghost' href='/devices'>Cancel</a></p>");
             return Page("Forget device", sb.ToString(), false);
+        }
+
+        /// <summary>Forget a device completely: delete its stored rows, evict the live in-memory copy so a
+        /// stale snapshot isn't re-flushed, and reset the inventory handshake so a still-reporting agent is
+        /// cleanly re-asked for inventory on its next report (otherwise HaveInventory[id] lingers and the
+        /// collector never re-requests, leaving the device back but with an empty inventory).</summary>
+        private void ForgetDevice(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            lock (_fleet.Sync)
+            {
+                _store.ForgetDevice(id);
+                _fleet.Devices.Remove(id);
+            }
+            if (_server != null)
+            {
+                byte b;
+                _server.HaveInventory.TryRemove(id, out b);
+                _server.WantInventory.TryRemove(id, out b);
+            }
         }
 
         // ---------------------------------------------------------------- Site ratings (user / website search)

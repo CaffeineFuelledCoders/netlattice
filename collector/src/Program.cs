@@ -120,7 +120,7 @@ namespace Netlattice
             catch (Exception ex) { Log("FATAL: cannot listen on ingest port " + cfg.IngestPort + ": " + ex.Message); return 1; }
             Log("listening for agents on tcp/" + cfg.IngestPort + (cfg.Key.Length > 0 ? " (shared key required)" : ""));
 
-            var web = new WebServer(fleet, rater, resolver, cfg, syslog, holder, probe, self, cve);
+            var web = new WebServer(fleet, rater, resolver, cfg, syslog, holder, probe, self, cve, server);
             try { web.Start(); }
             catch (Exception ex) { Log("FATAL: cannot serve web UI on port " + cfg.WebPort + ": " + ex.Message); return 1; }
             Log("web UI on http://0.0.0.0:" + cfg.WebPort + "/");

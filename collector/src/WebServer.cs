@@ -27,14 +27,15 @@ namespace Netlattice
         private readonly HostProbe _probe;         // null unless LAN host probing is enabled
         private readonly LocalProbe _self;         // built-in agent for the host the collector runs on
         private readonly CveFeed _cve;             // CISA KEV: actively-exploited-vulnerability warnings
+        private readonly CollectorServer _server;  // ingest server; lets /forget reset the inventory handshake
         private readonly Acks _acks;
         private readonly DateTime _started = DateTime.Now;
         private Thread _thread;
         private volatile bool _stop;
 
-        public WebServer(Fleet fleet, SiteRater rater, Resolver resolver, Config cfg, SyslogReporter syslog, StoreHolder holder = null, HostProbe probe = null, LocalProbe self = null, CveFeed cve = null)
+        public WebServer(Fleet fleet, SiteRater rater, Resolver resolver, Config cfg, SyslogReporter syslog, StoreHolder holder = null, HostProbe probe = null, LocalProbe self = null, CveFeed cve = null, CollectorServer server = null)
         {
-            _fleet = fleet; _rater = rater; _resolver = resolver; _cfg = cfg; _syslog = syslog; _holder = holder; _probe = probe; _self = self; _cve = cve;
+            _fleet = fleet; _rater = rater; _resolver = resolver; _cfg = cfg; _syslog = syslog; _holder = holder; _probe = probe; _self = self; _cve = cve; _server = server;
             _acks = new Acks(cfg.DataDir);
             _listener.Prefixes.Add("http://*:" + cfg.WebPort + "/");
         }
@@ -97,7 +98,7 @@ namespace Netlattice
                 case "/forget":
                     if (_store == null) { ctx.Response.StatusCode = 404; Send(ctx, "Not in database mode.", "text/plain"); break; }
                     if (ctx.Request.QueryString["confirm"] == "1")
-                    { lock (_fleet.Sync) { _store.ForgetDevice(ctx.Request.QueryString["dev"] ?? ""); } Redirect(ctx, "/devices?forgot=1"); }
+                    { ForgetDevice(ctx.Request.QueryString["dev"] ?? ""); Redirect(ctx, "/devices?forgot=1"); }
                     else Html(ctx, Locked(() => ForgetDevicePage(ctx)));
                     break;
                 case "/map": if (_store != null) { ctx.Response.StatusCode = 404; Send(ctx, "Map is disabled in database mode; use the Dashboard.", "text/plain"); } else Html(ctx, Locked(MapPage)); break;
